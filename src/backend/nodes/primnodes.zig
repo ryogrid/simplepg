@@ -78,6 +78,7 @@ pub const OpExpr = struct {
         mul,
         div,
         mod,
+        pow, // ^
         eq,
         ne,
         lt,

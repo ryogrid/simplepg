@@ -1,0 +1,91 @@
+drop table if exists dept;
+NOTICE: table "dept" does not exist, skipping
+DROP TABLE
+drop table if exists emp;
+NOTICE: table "emp" does not exist, skipping
+DROP TABLE
+create table dept (id int primary key, name text);
+CREATE TABLE
+create table emp (id int primary key, dept_id int, name text, salary int);
+CREATE TABLE
+insert into dept values (1, 'eng'), (2, 'sales'), (3, 'empty');
+INSERT 0 3
+insert into emp values (1, 1, 'alice', 100), (2, 1, 'bob', 90), (3, 2, 'carol', 80), (4, 2, 'dave', 70), (5, null, 'erin', 60);
+INSERT 0 5
+select e.name, d.name from emp e join dept d on e.dept_id = d.id order by e.id;
+name | name
+alice | eng
+bob | eng
+carol | sales
+dave | sales
+(4 rows)
+SELECT 4
+select e.name, d.name from emp e left join dept d on e.dept_id = d.id order by e.id;
+ERROR: 0A000: outer joins are not supported yet
+select d.name, count(e.id), sum(e.salary) from dept d join emp e on e.dept_id = d.id group by d.name order by d.name;
+name | count | sum
+eng | 2 | 190
+sales | 2 | 150
+(2 rows)
+SELECT 2
+select dept_id, count(*), min(salary), max(salary), sum(salary) from emp group by dept_id order by dept_id;
+dept_id | count | min | max | sum
+1 | 2 | 90 | 100 | 190
+2 | 2 | 70 | 80 | 150
+NULL | 1 | 60 | 60 | 60
+(3 rows)
+SELECT 3
+select avg(salary) from emp;
+avg
+80
+(1 row)
+SELECT 1
+select dept_id, count(*) from emp group by dept_id having count(*) > 1 order by dept_id;
+dept_id | count
+1 | 2
+2 | 2
+(2 rows)
+SELECT 2
+select name from emp order by salary desc limit 2;
+name
+alice
+bob
+(2 rows)
+SELECT 2
+select name from emp order by salary desc limit 2 offset 2;
+name
+carol
+dave
+(2 rows)
+SELECT 2
+select distinct dept_id from emp order by dept_id;
+dept_id
+1
+2
+NULL
+(3 rows)
+SELECT 3
+select name from emp where dept_id in (1, 2) and salary >= 90 order by id;
+name
+alice
+bob
+(2 rows)
+SELECT 2
+select name, case when salary >= 90 then 'high' else 'low' end from emp order by id;
+name | ?column?
+alice | high
+bob | high
+carol | low
+dave | low
+erin | low
+(5 rows)
+SELECT 5
+select count(*) from emp where name like 'a%';
+count
+1
+(1 row)
+SELECT 1
+drop table emp;
+DROP TABLE
+drop table dept;
+DROP TABLE

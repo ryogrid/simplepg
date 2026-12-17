@@ -353,7 +353,7 @@ const Analyzer = struct {
         const buf = try self.arena.alloc(u8, @max(s.len, 64) + 64);
         const d = types.input(target, s, typmod, buf) catch |err| {
             var ebuf: [512]u8 = undefined;
-            const msg = types.inputErrorMessage(&ebuf, err, target, s);
+            const msg = types.inputErrorMessage(&ebuf, err, target, s, typmod);
             const code = switch (err) {
                 error.InvalidInputSyntax => elog.Sqlstate.invalid_text_representation,
                 error.NumericOutOfRange => elog.Sqlstate.numeric_value_out_of_range,
@@ -530,7 +530,7 @@ const Analyzer = struct {
         if (e.* == .const_ and !e.const_.constvalue.isNull()) {
             const buf = try self.arena.alloc(u8, @max(e.const_.constvalue.bytes.len, @as(usize, @intCast(@max(typmod, 0)))) + 64);
             const out = types.bpcharApplyTypmod(buf, e.const_.constvalue.bytes, typmod, target == types.BPCHAROID) catch
-                return elog.ereportError(elog.Sqlstate.string_data_right_truncation, "value too long for type {s}", .{typeName(target)});
+                return elog.ereportError(elog.Sqlstate.string_data_right_truncation, "value too long for type {s}({d})", .{ typeName(target), typmod - 4 });
             e.const_.constvalue = Datum.fromBytes(try self.dupe(u8, out));
             e.const_.consttype = target;
             e.const_.consttypmod = typmod;
@@ -887,7 +887,7 @@ const Analyzer = struct {
         const kind: prim.OpExpr.Kind = blk: {
             const table = .{
                 .{ "+", .add },     .{ "-", .sub }, .{ "*", .mul }, .{ "/", .div },
-                .{ "%", .mod },     .{ "=", .eq },  .{ "<>", .ne }, .{ "!=", .ne },
+                .{ "%", .mod },     .{ "^", .pow },     .{ "=", .eq },  .{ "<>", .ne }, .{ "!=", .ne },
                 .{ "<", .lt },      .{ "<=", .le }, .{ ">", .gt },  .{ ">=", .ge },
                 .{ "||", .concat },
             };
@@ -902,6 +902,16 @@ const Analyzer = struct {
         };
 
         switch (kind) {
+            .pow => {
+                // PostgreSQL ^ is float8 ^ float8 (numeric deferred):
+                // numeric operands cast to float8, result float8.
+                const common = commonType(lt, rt);
+                if (common == InvalidOid or !isNumeric(common))
+                    return self.undefinedOperator(opname, lt, rt);
+                lexpr = try self.coerce(lexpr, types.FLOAT8OID, -1, .implicit);
+                rexpr = try self.coerce(rexpr, types.FLOAT8OID, -1, .implicit);
+                return self.opExprNode(kind, opname, InvalidOid, types.FLOAT8OID, types.FLOAT8OID, types.FLOAT8OID, lexpr, rexpr);
+            },
             .add, .sub, .mul, .div, .mod => {
                 const common = commonType(lt, rt);
                 if (common == InvalidOid or !isNumeric(common))
@@ -1016,6 +1026,12 @@ const Analyzer = struct {
         .{ .name = "char_length", .argtypes = &.{types.TEXTOID}, .rettype = types.INT4OID },
         .{ .name = "character_length", .argtypes = &.{types.TEXTOID}, .rettype = types.INT4OID },
         .{ .name = "octet_length", .argtypes = &.{types.TEXTOID}, .rettype = types.INT4OID },
+        // bpchar variants ignore trailing spaces (bpcharlen/bpcharoctetlen);
+        // exact-type match wins over the text entries above.
+        .{ .name = "length", .argtypes = &.{types.BPCHAROID}, .rettype = types.INT4OID },
+        .{ .name = "char_length", .argtypes = &.{types.BPCHAROID}, .rettype = types.INT4OID },
+        .{ .name = "character_length", .argtypes = &.{types.BPCHAROID}, .rettype = types.INT4OID },
+        .{ .name = "octet_length", .argtypes = &.{types.BPCHAROID}, .rettype = types.INT4OID },
         .{ .name = "abs", .argtypes = &.{types.INT2OID}, .rettype = types.INT2OID },
         .{ .name = "abs", .argtypes = &.{types.INT4OID}, .rettype = types.INT4OID },
         .{ .name = "abs", .argtypes = &.{types.INT8OID}, .rettype = types.INT8OID },
@@ -1054,10 +1070,17 @@ const Analyzer = struct {
 
         // Built-in table: exact types, or coercible (unknown/text-family/
         // numeric widening) to the declared argument types.
-        for (builtin_funcs) |bf| {
+        // Two passes: exact argument types first (so length(bpchar)
+        // picks the bpchar variant), then coercible matches.
+        for (0..2) |pass| {
+            for (builtin_funcs) |bf| {
             if (!std.mem.eql(u8, bf.name, name) or bf.argtypes.len != args.items.len) continue;
             var ok = true;
             for (argtypes, bf.argtypes) |at, bt| {
+                if (pass == 0 and at != bt) {
+                    ok = false;
+                    break;
+                }
                 if (at == bt or at == UNKNOWNOID) continue;
                 if (isTextFamily(at) and isTextFamily(bt)) continue;
                 if (isNumeric(at) and isNumeric(bt) and numericRank(bt) >= numericRank(at)) continue;
@@ -1074,6 +1097,7 @@ const Analyzer = struct {
                 .argtypes = argtypes,
                 .resulttype = bf.rettype,
             }) });
+            }
         }
         // Provider fallback.
         if (self.provider.lookup_function(self.provider.ctx, schema, name, argtypes)) |info| {

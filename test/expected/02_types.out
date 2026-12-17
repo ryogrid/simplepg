@@ -1,0 +1,120 @@
+select 1 + 2, 7 - 10, 6 * 7, 7 / 2, 7 % 3, -5;
+?column? | ?column? | ?column? | ?column? | ?column? | ?column?
+3 | -3 | 42 | 3 | 1 | -5
+(1 row)
+SELECT 1
+select 2147483647 + 1;
+ERROR: 22003: int4 out of range
+select 9223372036854775807::bigint;
+?column?
+9223372036854775807
+(1 row)
+SELECT 1
+select 1 / 0;
+ERROR: 22012: division by zero
+select 1.5 + 2.25, 3::float8 / 2, 1.0e10, -0.25;
+?column? | ?column? | ?column? | ?column?
+3.75 | 1.5 | 10000000000 | -0.25
+(1 row)
+SELECT 1
+select '42'::int + 1, 7::text, 1.5::int, 2.5::int, 't'::bool, true::text;
+?column? | ?column? | ?column? | ?column? | ?column? | ?column?
+43 | 7 | 2 | 3 | t | true
+(1 row)
+SELECT 1
+select 'abc'::int;
+ERROR: 22P02: invalid input syntax for type integer: "abc"
+select 1.0 / 0, -1.0 / 0, 0.0 / 0;
+?column? | ?column? | ?column?
+Infinity | -Infinity | NaN
+(1 row)
+SELECT 1
+select 2 ^ 10, 9.0 ^ 0.5;
+?column? | ?column?
+1024 | 3
+(1 row)
+SELECT 1
+select 'a' || 'b', length('hello'), upper('abc'), lower('ABC');
+?column? | length | upper | lower
+ab | 5 | ABC | abc
+(1 row)
+SELECT 1
+select 'it''s', '' = '', 'abc' < 'abd';
+?column? | ?column? | ?column?
+it's | t | t
+(1 row)
+SELECT 1
+drop table if exists v1;
+NOTICE: table "v1" does not exist, skipping
+DROP TABLE
+create table v1 (a varchar(3), b char(5), c text);
+CREATE TABLE
+insert into v1 values ('xy', 'xy', 'xy');
+INSERT 0 1
+select a, b, c from v1;
+a | b | c
+xy | xy | xy
+(1 row)
+SELECT 1
+select length(a), length(b), length(c) from v1;
+length | length | length
+2 | 2 | 2
+(1 row)
+SELECT 1
+select char_length(b), octet_length(b), octet_length(c) from v1;
+char_length | octet_length | octet_length
+2 | 2 | 2
+(1 row)
+SELECT 1
+insert into v1 values ('toolong', 'x', 'x');
+ERROR: 22001: value too long for type character varying(3)
+insert into v1 values ('x', 'toolong', 'x');
+ERROR: 22001: value too long for type character(5)
+drop table v1;
+DROP TABLE
+select true and false, true or false, not true;
+?column? | ?column? | ?column?
+f | t | f
+(1 row)
+SELECT 1
+select null and true, null or true, null is null, 1 = null;
+?column? | ?column? | ?column? | ?column?
+NULL | t | t | NULL
+(1 row)
+SELECT 1
+select coalesce(null, 'fallback');
+?column?
+fallback
+(1 row)
+SELECT 1
+select '2026-01-02 03:04:05'::timestamp;
+?column?
+2026-01-02 03:04:05
+(1 row)
+SELECT 1
+select '2026-01-02'::timestamp;
+?column?
+2026-01-02 00:00:00
+(1 row)
+SELECT 1
+select 'not-a-date'::timestamp;
+ERROR: 22P02: invalid input syntax for type timestamp without time zone: "not-a-date"
+drop table if exists ts1;
+NOTICE: table "ts1" does not exist, skipping
+DROP TABLE
+create table ts1 (a int, t timestamp, z timestamptz);
+CREATE TABLE
+insert into ts1 values (1, '2026-12-18 10:00:00', '2026-12-18 10:00:00+09');
+INSERT 0 1
+select * from ts1;
+a | t | z
+1 | 2026-12-18 10:00:00 | 2026-12-18 01:00:00+00
+(1 row)
+SELECT 1
+select t < '2027-01-01'::timestamp from ts1;
+?column?
+t
+(1 row)
+SELECT 1
+drop table ts1;
+DROP TABLE

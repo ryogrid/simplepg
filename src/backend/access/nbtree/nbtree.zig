@@ -1567,6 +1567,10 @@ pub const Scan = struct {
                 if (!try self.moveToAdjacentPage()) return null;
                 continue;
             }
+            if (bufpage.pageGetItemId(page, self.offset).lp_flags != bufpage.LP_NORMAL) {
+                self.advanceOffset();
+                continue;
+            }
             const tuple = itemBytes(page, self.offset);
             _ = try deformTuple(self.desc, tuple, &self.scratch);
             if (scanPastEnd(self.desc, self.keys, &self.scratch, self.dir)) {
@@ -1929,6 +1933,194 @@ pub fn btbuild(
         env.pool.unlockBuffer(buf, .exclusive);
         env.pool.unpinBuffer(buf);
     }
+}
+
+
+// ---------------------------------------------------------------- bulk delete
+
+pub const XLOG_BTREE_VACUUM: u8 = 0xC0; // nbtxlog.h (REL_19_0)
+
+/// PageRepairFragmentation for btree pages (special space preserved).
+fn repairFragmentation(page: []u8) void {
+    const hdr = bufpage.header(page);
+    const max_off = maxOffset(page);
+    var scratch: [BLCKSZ]u8 = undefined;
+    var scratch_len: usize = 0;
+    var items: [bufpage.MaxOffsetNumber]struct { off: u16, src: usize, len: usize, scratch_off: usize } = undefined;
+    var n: usize = 0;
+    var off: u16 = 1;
+    while (off <= max_off) : (off += 1) {
+        const id = bufpage.pageGetItemId(page, off);
+        if (id.lp_flags == bufpage.LP_NORMAL) {
+            @memcpy(scratch[scratch_len..][0..id.lp_len], page[id.lp_off..][0..id.lp_len]);
+            items[n] = .{ .off = off, .src = id.lp_off, .len = id.lp_len, .scratch_off = scratch_len };
+            scratch_len += maxAlign(id.lp_len);
+            n += 1;
+        }
+    }
+    var upper: usize = hdr.pd_special;
+    var idx: usize = n;
+    while (idx > 0) {
+        idx -= 1;
+        const it = items[idx];
+        upper -= maxAlign(it.len);
+        @memcpy(page[upper..][0..it.len], scratch[it.scratch_off..][0..it.len]);
+        bufpage.pageGetItemId(page, it.off).lp_off = @intCast(upper);
+    }
+    hdr.pd_upper = @intCast(upper);
+    hdr.pd_flags &= ~bufpage.PD_HAS_FREE_LINES;
+    off = 1;
+    while (off <= max_off) : (off += 1) {
+        if (bufpage.pageGetItemId(page, off).lp_flags == bufpage.LP_UNUSED) {
+            hdr.pd_flags |= bufpage.PD_HAS_FREE_LINES;
+            break;
+        }
+    }
+}
+
+/// btbulkdelete (nbtree.c, reduced): scan every leaf page and remove
+/// index tuples whose heap TID is in `dead`. WAL per modified page:
+/// XLOG_BTREE_VACUUM {ndeleted u16, nupdated u16=0} with deleted
+/// offsets in block 0 data (nbtxlog.h xl_btree_vacuum, REL_19_0;
+/// redo in redo.zig btreeVacuumDeleteRedo). Posting-list tuples are
+/// never written by simplepg (dedup off), but if one is encountered
+/// with a subset of dead TIDs it is compacted in place and the page
+/// is WAL-logged as a full-page image instead (redo does not support
+/// xl_btree_update posting updates yet). Returns tuples removed
+/// (posting TIDs counted individually).
+pub fn btbulkdelete(env: Env, desc: IndexDesc, dead: []const ItemPointer) Error!u64 {
+    if (dead.len == 0) return 0;
+    var dead_set = std.AutoHashMap(u64, void).init(env.alloc);
+    defer dead_set.deinit();
+    for (dead) |tid| {
+        const key = (@as(u64, tid.block) << 16) | tid.offset;
+        dead_set.put(key, {}) catch return error.OutOfMemory;
+    }
+    const isDead = struct {
+        fn f(set: *std.AutoHashMap(u64, void), tid: ItemPointer) bool {
+            return set.contains((@as(u64, tid.block) << 16) | tid.offset);
+        }
+    }.f;
+
+    const nblocks = env.pool.smgr.nblocks(desc.loc, .main) catch |err| switch (err) {
+        error.FileNotFound => return 0,
+        else => return err,
+    };
+    var removed: u64 = 0;
+    var block: BlockNumber = 1; // block 0 is the metapage
+    while (block < nblocks) : (block += 1) {
+        const buf = try env.pool.readBuffer(desc.loc, .main, block);
+        env.pool.lockBuffer(buf, .exclusive);
+        const page = env.pool.page(buf);
+        if (bufpage.pageIsNew(page) or !isLeaf(page)) {
+            env.pool.unlockBuffer(buf, .exclusive);
+            env.pool.unpinBuffer(buf);
+            continue;
+        }
+        var del_offsets: std.ArrayList(u16) = .empty;
+        defer del_offsets.deinit(env.alloc);
+        var posting_updated = false;
+        const max_off = maxOffset(page);
+        var off: u16 = firstDataOffset(page);
+        while (off <= max_off) : (off += 1) {
+            const id = bufpage.pageGetItemId(page, off);
+            if (id.lp_flags != bufpage.LP_NORMAL) continue;
+            const tuple = itemBytes(page, off);
+            switch (tupleKind(tuple)) {
+                .data => {
+                    if (isDead(&dead_set, tupleHeapTid(tuple))) {
+                        del_offsets.append(env.alloc, off) catch return error.OutOfMemory;
+                        removed += 1;
+                    }
+                },
+                .posting => {
+                    const n = postingCount(tuple);
+                    var ndead: usize = 0;
+                    for (0..n) |i| {
+                        if (isDead(&dead_set, postingTidAt(tuple, i))) ndead += 1;
+                    }
+                    if (ndead == 0) continue;
+                    removed += ndead;
+                    if (ndead == n) {
+                        del_offsets.append(env.alloc, off) catch return error.OutOfMemory;
+                    } else {
+                        // Compact surviving TIDs in place.
+                        const tids_off = readTid(tuple[0..6]).block;
+                        var w: usize = 0;
+                        for (0..n) |i| {
+                            const tid = postingTidAt(tuple, i);
+                            if (isDead(&dead_set, tid)) continue;
+                            writeTid(tuple[tids_off + w * 6 ..][0..6], tid);
+                            w += 1;
+                        }
+                        const offset_field = std.mem.readInt(u16, tuple[4..6], .little);
+                        std.mem.writeInt(u16, tuple[4..6], (offset_field & ~BT_OFFSET_MASK) | @as(u16, @intCast(w)), .little);
+                        const new_size = tids_off + w * 6;
+                        const t_info = std.mem.readInt(u16, tuple[6..8], .little);
+                        std.mem.writeInt(u16, tuple[6..8], (t_info & ~INDEX_SIZE_MASK) | @as(u16, @intCast(new_size)), .little);
+                        id.lp_len = @intCast(new_size);
+                        posting_updated = true;
+                    }
+                },
+                .pivot => continue, // high key; never a heap entry
+            }
+        }
+        if (del_offsets.items.len == 0 and !posting_updated) {
+            env.pool.unlockBuffer(buf, .exclusive);
+            env.pool.unpinBuffer(buf);
+            continue;
+        }
+        // PageIndexMultiDelete: remove the line pointers entirely
+        // (index pages carry no LP_UNUSED holes after vacuum).
+        if (del_offsets.items.len > 0) {
+            var keep: std.ArrayList(bufpage.ItemIdData) = .empty;
+            defer keep.deinit(env.alloc);
+            var o: u16 = 1;
+            while (o <= max_off) : (o += 1) {
+                var deleted = false;
+                for (del_offsets.items) |d| if (d == o) {
+                    deleted = true;
+                };
+                if (!deleted) keep.append(env.alloc, bufpage.pageGetItemId(page, o).*) catch return error.OutOfMemory;
+            }
+            for (keep.items, 0..) |id, i| {
+                bufpage.pageGetItemId(page, @intCast(i + 1)).* = id;
+            }
+            bufpage.header(page).pd_lower -= @intCast(4 * del_offsets.items.len);
+        }
+        repairFragmentation(page);
+        env.pool.markBufferDirty(buf);
+
+        if (env.wal != null) {
+            if (posting_updated) {
+                var builder = xlog.RecordBuilder.init(env.alloc, .xlog, XLOG_FPI);
+                defer builder.deinit();
+                try builder.registerBuffer(blockRef(env, desc, 0, block, page, &.{}, .{ .force_image = true, .will_init = true }));
+                const lsn = try walInsert(env, &builder);
+                setPageLsn(page, lsn);
+            } else {
+                var main_data: [4]u8 = undefined;
+                std.mem.writeInt(u16, main_data[0..2], @intCast(del_offsets.items.len), .little);
+                std.mem.writeInt(u16, main_data[2..4], 0, .little); // nupdated
+                var block_data: std.ArrayList(u8) = .empty;
+                defer block_data.deinit(env.alloc);
+                for (del_offsets.items) |o| {
+                    var b: [2]u8 = undefined;
+                    std.mem.writeInt(u16, &b, o, .little);
+                    block_data.appendSlice(env.alloc, &b) catch return error.OutOfMemory;
+                }
+                var builder = xlog.RecordBuilder.init(env.alloc, .btree, XLOG_BTREE_VACUUM);
+                defer builder.deinit();
+                try builder.registerData(&main_data);
+                try builder.registerBuffer(blockRef(env, desc, 0, block, page, block_data.items, .{}));
+                const lsn = try walInsert(env, &builder);
+                setPageLsn(page, lsn);
+            }
+        }
+        env.pool.unlockBuffer(buf, .exclusive);
+        env.pool.unpinBuffer(buf);
+    }
+    return removed;
 }
 
 // ---------------------------------------------------------------- tests

@@ -52,6 +52,7 @@ const Datum = @import("../utils/adt/datum.zig").Datum;
 const elog = @import("../utils/error/elog.zig");
 const guc = @import("../utils/misc/guc.zig");
 const nbtree = @import("../access/nbtree/nbtree.zig");
+const vacuum = @import("../access/heap/vacuum.zig");
 
 const PgError = elog.PgError;
 const Oid = types.Oid;
@@ -380,6 +381,16 @@ const PlanCtx = struct {
                         return raise(.undefined_table, "relation with OID {d} does not exist", .{rte.relid});
                     entry.rel = rel;
                     entry.indexes = try plannerIndexes(self.db, arena, rel);
+                    // ANALYZE statistics from the in-memory store
+                    // (vacuum.zig; no pg_statistic in v1).
+                    const col_stats = vacuum.getStats(arena, self.db.db_oid, rel.rd_id);
+                    if (col_stats.len > 0) {
+                        const mapped = try arena.alloc(planner.ColumnStats, col_stats.len);
+                        for (col_stats, mapped) |cs, *out| {
+                            out.* = .{ .attno = cs.attno, .ndistinct = cs.ndistinct, .null_frac = cs.null_frac };
+                        }
+                        entry.stats = mapped;
+                    }
                 },
                 .subquery => {
                     const sub = arena.create(planner.Query) catch return error.OutOfMemory;
@@ -608,6 +619,7 @@ const ExecCtx = struct {
                     .mul => .mul,
                     .div => .div,
                     .mod => .mod,
+                    .pow => .pow,
                     .eq => .eq,
                     .ne => .ne,
                     .lt => .lt,
@@ -2573,7 +2585,7 @@ fn decodeParam(arena: Allocator, raw: ?[]const u8, oid: Oid, format: i16) anyerr
     }
     const buf = arena.alloc(u8, bytes.len + 64) catch return error.OutOfMemory;
     const d = types.input(effective, bytes, -1, buf) catch |err|
-        return executor.mapTypeInputError(err, effective, bytes);
+        return executor.mapTypeInputError(err, effective, bytes, -1);
     return d.dupe(arena) catch return error.OutOfMemory;
 }
 

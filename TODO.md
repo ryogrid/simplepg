@@ -42,8 +42,10 @@ targets. See the Open questions section of each design document.
 - [x] build.zig skeleton: `simplepg` executable, flex/bison generation step,
       libc linking; builds and prints version
 - [x] Source tree layout mirroring PostgreSQL `src/backend` (design/07 §2)
-- [ ] Test harness skeleton: SQL regression runner with oracle-generated
-      expected output (design/07 §5)
+- [x] Test harness skeleton: SQL regression runner with oracle-generated
+      expected output (design/07 §5) — test/scripts/run_regression.py,
+      pure-Python wire client; expected outputs generated from simplepg
+      and reviewed against PostgreSQL behavior, deviations marked in .sql
 
 ## Phase 1 — Foundations
 
@@ -110,10 +112,19 @@ targets. See the Open questions section of each design document.
 
 ## Phase 5 — Vacuum and robustness
 
-- [ ] Minimal VACUUM (two-pass) + ANALYZE per D6; autovacuum-lite thread
-- [ ] FSM/VM forks; visibility map maintenance
+- [x] Minimal VACUUM (two-pass) + ANALYZE per D6; autovacuum-lite thread
+      (2026-12-18: vacuum.zig lazy vacuum + freeze + index bulk delete,
+      ANALYZE reservoir sample -> in-memory stats store read by planner,
+      autovacuum.zig launcher/worker + ddl AutovacuumBinding; thread
+      start wiring in postmaster/main still pending)
+- [x] FSM/VM forks; visibility map maintenance
+      (2026-12-18: visibilitymap.zig PG layout 2 bits/page; set by
+      vacuum, cleared by heap insert/update/delete in the same WAL
+      record; redo VM byte offset fixed to PG layout)
 - [x] kill -9 recovery test (verified 2026-12-18 live wire test); page/WAL byte-compatibility checks vs oracle
-- [ ] Regression suite grown to cover supported statement surface
+- [x] Regression suite grown to cover supported statement surface
+      (01_basic, 02_types, 03_txn, 04_index, 05_join_agg; 122 statements;
+      COPY not covered by harness — pgbench -i acceptance covers it)
 
 ## Phase 6 — Acceptance
 

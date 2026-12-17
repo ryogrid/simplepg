@@ -68,12 +68,15 @@ pub const TypeError = error{
 
 /// PostgreSQL-style primary error message for an input failure, written
 /// into `buf`. Mirrors e.g. `invalid input syntax for type integer: "x"`.
-pub fn inputErrorMessage(buf: []u8, err: TypeError, oid: Oid, input_str: []const u8) []const u8 {
+pub fn inputErrorMessage(buf: []u8, err: TypeError, oid: Oid, input_str: []const u8, typmod: i32) []const u8 {
     const tname = if (lookup(oid)) |t| pgDisplayName(t.oid) else "unknown";
     return switch (err) {
         error.InvalidInputSyntax => std.fmt.bufPrint(buf, "invalid input syntax for type {s}: \"{s}\"", .{ tname, input_str }) catch buf[0..0],
         error.NumericOutOfRange => std.fmt.bufPrint(buf, "value \"{s}\" is out of range for type {s}", .{ input_str, tname }) catch buf[0..0],
-        error.StringTooLong => std.fmt.bufPrint(buf, "value too long for type {s}", .{tname}) catch buf[0..0],
+        error.StringTooLong => if (typmod >= 0 and (oid == VARCHAROID or oid == BPCHAROID))
+            std.fmt.bufPrint(buf, "value too long for type {s}({d})", .{ tname, typmod - 4 }) catch buf[0..0]
+        else
+            std.fmt.bufPrint(buf, "value too long for type {s}", .{tname}) catch buf[0..0],
         error.DatetimeOutOfRange => std.fmt.bufPrint(buf, "date/time field value out of range: \"{s}\"", .{input_str}) catch buf[0..0],
         error.UnsupportedType => std.fmt.bufPrint(buf, "type with OID {d} does not exist", .{oid}) catch buf[0..0],
     };
@@ -86,6 +89,8 @@ fn pgDisplayName(oid: Oid) []const u8 {
         INT8OID => "bigint",
         FLOAT4OID => "real",
         FLOAT8OID => "double precision",
+        VARCHAROID => "character varying",
+        BPCHAROID => "character",
         TIMESTAMPOID => "timestamp without time zone",
         TIMESTAMPTZOID => "timestamp with time zone",
         else => if (lookup(oid)) |t| t.name else "unknown",
@@ -707,6 +712,6 @@ test "generic input/output dispatch" {
     var ebuf: [128]u8 = undefined;
     try t.expectEqualStrings(
         "invalid input syntax for type integer: \"x\"",
-        inputErrorMessage(&ebuf, error.InvalidInputSyntax, INT4OID, "x"),
+        inputErrorMessage(&ebuf, error.InvalidInputSyntax, INT4OID, "x", -1),
     );
 }

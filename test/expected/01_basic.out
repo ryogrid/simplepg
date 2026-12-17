@@ -1,0 +1,76 @@
+drop table if exists t1;
+NOTICE: table "t1" does not exist, skipping
+DROP TABLE
+create table t1 (a int primary key, b text, c int);
+CREATE TABLE
+insert into t1 values (1, 'one', 10), (2, 'two', 20), (3, 'three', 30);
+INSERT 0 3
+select * from t1 order by a;
+a | b | c
+1 | one | 10
+2 | two | 20
+3 | three | 30
+(3 rows)
+SELECT 3
+select a, b from t1 where c >= 20 order by a;
+a | b
+2 | two
+3 | three
+(2 rows)
+SELECT 2
+select a from t1 where b = 'two';
+a
+2
+(1 row)
+SELECT 1
+update t1 set c = c + 5 where a = 2;
+UPDATE 1
+select * from t1 order by a;
+a | b | c
+1 | one | 10
+2 | two | 25
+3 | three | 30
+(3 rows)
+SELECT 3
+update t1 set b = 'ONE' where a = 1 returning a, b;
+a | b
+1 | ONE
+(1 row)
+UPDATE 1
+delete from t1 where a = 3;
+DELETE 1
+select * from t1 order by a;
+a | b | c
+1 | ONE | 10
+2 | two | 25
+(2 rows)
+SELECT 2
+delete from t1 where a = 99;
+DELETE 0
+insert into t1 (a, b) values (4, 'four');
+INSERT 0 1
+select a, b, c, c is null from t1 order by a;
+a | b | c | ?column?
+1 | ONE | 10 | f
+2 | two | 25 | f
+4 | four | NULL | t
+(3 rows)
+SELECT 3
+select count(*) from t1;
+count
+3
+(1 row)
+SELECT 1
+insert into t1 values (1, 'dup', 0);
+ERROR: 23505: duplicate key value violates unique constraint "t1_pkey"
+DETAIL: Key (a)=(1) already exists.
+select * from nosuch_table;
+ERROR: 42P01: relation "nosuch_table" does not exist
+select nosuch_col from t1;
+ERROR: 42703: column "nosuch_col" does not exist
+insert into t1 values ('notanint', 'x', 1);
+ERROR: 22P02: invalid input syntax for type integer: "notanint"
+drop table t1;
+DROP TABLE
+select * from t1;
+ERROR: 42P01: relation "t1" does not exist

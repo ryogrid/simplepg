@@ -1,0 +1,92 @@
+drop table if exists tx1;
+NOTICE: table "tx1" does not exist, skipping
+DROP TABLE
+create table tx1 (a int primary key, b text);
+CREATE TABLE
+insert into tx1 values (1, 'base');
+INSERT 0 1
+begin;
+BEGIN
+insert into tx1 values (2, 'in-txn');
+INSERT 0 1
+select * from tx1 order by a;
+a | b
+1 | base
+2 | in-txn
+(2 rows)
+SELECT 2
+commit;
+COMMIT
+select * from tx1 order by a;
+a | b
+1 | base
+2 | in-txn
+(2 rows)
+SELECT 2
+begin;
+BEGIN
+insert into tx1 values (3, 'doomed');
+INSERT 0 1
+delete from tx1 where a = 1;
+DELETE 1
+rollback;
+ROLLBACK
+select * from tx1 order by a;
+a | b
+1 | base
+2 | in-txn
+(2 rows)
+SELECT 2
+begin;
+BEGIN
+insert into tx1 values (1, 'dup-pk');
+ERROR: 23505: duplicate key value violates unique constraint "tx1_pkey"
+DETAIL: Key (a)=(1) already exists.
+select 1;
+ERROR: 25P02: current transaction is aborted, commands ignored until end of transaction block
+insert into tx1 values (4, 'never');
+ERROR: 25P02: current transaction is aborted, commands ignored until end of transaction block
+rollback;
+ROLLBACK
+select * from tx1 order by a;
+a | b
+1 | base
+2 | in-txn
+(2 rows)
+SELECT 2
+begin;
+BEGIN
+select 1 / 0;
+ERROR: 22012: division by zero
+commit;
+ROLLBACK
+select * from tx1 order by a;
+a | b
+1 | base
+2 | in-txn
+(2 rows)
+SELECT 2
+begin;
+BEGIN
+begin;
+NOTICE: there is already a transaction in progress
+BEGIN
+insert into tx1 values (5, 'five');
+INSERT 0 1
+commit;
+COMMIT
+select * from tx1 order by a;
+a | b
+1 | base
+2 | in-txn
+5 | five
+(3 rows)
+SELECT 3
+commit;
+NOTICE: there is no transaction in progress
+COMMIT
+rollback;
+NOTICE: there is no transaction in progress
+ROLLBACK
+drop table tx1;
+DROP TABLE

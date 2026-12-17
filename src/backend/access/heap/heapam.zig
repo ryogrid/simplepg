@@ -25,9 +25,10 @@
 //!     (XLH_*_CONTAINS_NEW_TUPLE set), as PostgreSQL does for logically
 //!     logged relations; prefix/suffix compression of update tuple data
 //!     is not done. Redo can consume either form.
-//!   - No visibility-map fork maintenance: PD_ALL_VISIBLE is cleared
-//!     and the XLH_*_ALL_VISIBLE_CLEARED flag set exactly as PostgreSQL,
-//!     but no VM block reference is registered (VM fork is Phase 5).
+//!   - Visibility-map maintenance (Phase 5): when PD_ALL_VISIBLE is
+//!     cleared the VM bits are cleared under the heap lock and the VM
+//!     buffer is registered in the same WAL record (insert/delete
+//!     block 1, update blocks 2/3), as PostgreSQL.
 //!   - FSM is a single-level map (bottom-level FSM pages only, no
 //!     upper tree levels) stored in the _fsm fork with PostgreSQL's
 //!     page shape; search is a linear scan of bottom-level leaves.
@@ -58,6 +59,7 @@ const catalog = @import("../../catalog/catalog.zig");
 const relcache = @import("../../utils/cache/relcache.zig");
 const types = @import("../../utils/adt/types.zig");
 const Datum = @import("../../utils/adt/datum.zig").Datum;
+pub const visibilitymap = @import("visibilitymap.zig");
 
 pub const TransactionId = xid_mod.TransactionId;
 pub const InvalidTransactionId = xid_mod.InvalidTransactionId;
@@ -532,7 +534,7 @@ pub const Heap = struct {
     /// (proc array) refreshes it. Invalid = nothing running.
     oldest_xmin: std.atomic.Value(u32) = .init(InvalidTransactionId),
 
-    fn needsBackup(self: *Heap, page: []const u8) bool {
+    pub fn needsBackup(self: *Heap, page: []const u8) bool {
         if (!self.full_page_writes) return false;
         const pd_lsn = bufpage.header(@constCast(page)).pd_lsn;
         return pd_lsn < self.redo_lsn.load(.acquire);
@@ -942,12 +944,13 @@ const Fsm = struct {
     }
 };
 
-fn locatorForWal(loc: smgr_mod.RelFileLocator) xlog.RelFileLocator {
+pub fn locatorForWal(loc: smgr_mod.RelFileLocator) xlog.RelFileLocator {
     return .{ .spc_oid = loc.spc_oid, .db_oid = loc.db_oid, .rel_number = loc.rel_oid };
 }
 
 /// Clear PD_ALL_VISIBLE if set; returns true when cleared (the
-/// XLH_*_ALL_VISIBLE_CLEARED condition). VM fork bits are Phase 5.
+/// XLH_*_ALL_VISIBLE_CLEARED condition). Caller then clears the VM
+/// bits via visibilitymap.pinAndClear and registers the VM buffer.
 fn clearAllVisible(page: []u8) bool {
     const hdr = bufpage.header(page);
     if (hdr.pd_flags & bufpage.PD_ALL_VISIBLE != 0) {
@@ -967,11 +970,17 @@ fn setPrunable(page: []u8, xid: TransactionId) void {
 }
 
 /// RelationGetNumberOfBlocks for the main fork (0 if file absent).
-fn heapNblocks(heap: *Heap, rel: HeapRel) !BlockNumber {
+pub fn heapNblocks(heap: *Heap, rel: HeapRel) !BlockNumber {
     return heap.pool.smgr.nblocks(rel.locator, .main) catch |err| switch (err) {
         error.FileNotFound => 0,
         else => err,
     };
+}
+
+/// RecordPageWithFreeSpace wrapper for vacuum.
+pub fn recordFreeSpace(heap: *Heap, rel: HeapRel, block: BlockNumber, avail: usize) !void {
+    const fsm = Fsm{ .heap = heap, .rel = rel };
+    try fsm.recordFreeSpace(block, avail);
 }
 
 pub const InsertOptions = struct {
@@ -1101,6 +1110,16 @@ pub fn heapInsertTuple(
         try block_data.appendSlice(heap.alloc, std.mem.asBytes(&xlhdr)[0..SizeOfHeapHeader]);
         try block_data.appendSlice(heap.alloc, on_page[SizeofHeapTupleHeader..]);
 
+        // VM clear (Phase 5): pin+lock+clear while heap lock held;
+        // registered as block 1 (HEAP_INSERT_BLKREF_VM) so redo
+        // replays the clear (redo.zig vmClear).
+        var vm_buf = bufmgr.InvalidBuffer;
+        if (cleared_av) vm_buf = try visibilitymap.pinAndClear(heap.pool, rel.locator, block);
+        defer if (vm_buf != bufmgr.InvalidBuffer) {
+            heap.pool.unlockBuffer(vm_buf, .exclusive);
+            heap.pool.unpinBuffer(vm_buf);
+        };
+
         var builder = xlog.RecordBuilder.init(heap.alloc, .heap, info);
         defer builder.deinit();
         builder.xid = txn.xid;
@@ -1115,8 +1134,20 @@ pub fn heapInsertTuple(
             .needs_backup = heap.needsBackup(page),
             .data = block_data.items,
         });
+        if (vm_buf != bufmgr.InvalidBuffer) {
+            try builder.registerBuffer(.{
+                .id = 1, // HEAP_INSERT_BLKREF_VM
+                .locator = locatorForWal(rel.locator),
+                .fork = .vm,
+                .block = visibilitymap.mapBlock(block),
+                .page = heap.pool.page(vm_buf),
+                .needs_backup = heap.needsBackup(heap.pool.page(vm_buf)),
+            });
+        }
         const rec = try heap.wal.insertReturningStart(&builder);
         bufpage.header(page).pd_lsn = rec.start;
+        if (vm_buf != bufmgr.InvalidBuffer)
+            bufpage.header(heap.pool.page(vm_buf)).pd_lsn = rec.start;
         const avail_after = bufpage.pageGetFreeSpace(page);
         heap.pool.unlockBuffer(buf, .exclusive);
         heap.pool.unpinBuffer(buf);
@@ -1195,6 +1226,13 @@ pub fn heapDelete(
         .infobits_set = computeInfobits(hdr.t_infomask, hdr.t_infomask2),
         .flags = if (cleared_av) XLH_DELETE_ALL_VISIBLE_CLEARED else 0,
     };
+    var vm_buf = bufmgr.InvalidBuffer;
+    if (cleared_av) vm_buf = try visibilitymap.pinAndClear(heap.pool, rel.locator, tid.block);
+    defer if (vm_buf != bufmgr.InvalidBuffer) {
+        heap.pool.unlockBuffer(vm_buf, .exclusive);
+        heap.pool.unpinBuffer(vm_buf);
+    };
+
     var builder = xlog.RecordBuilder.init(heap.alloc, .heap, XLOG_HEAP_DELETE);
     defer builder.deinit();
     builder.xid = txn.xid;
@@ -1207,8 +1245,20 @@ pub fn heapDelete(
         .page = page,
         .needs_backup = heap.needsBackup(page),
     });
+    if (vm_buf != bufmgr.InvalidBuffer) {
+        try builder.registerBuffer(.{
+            .id = 1, // HEAP_DELETE_BLKREF_VM
+            .locator = locatorForWal(rel.locator),
+            .fork = .vm,
+            .block = visibilitymap.mapBlock(tid.block),
+            .page = heap.pool.page(vm_buf),
+            .needs_backup = heap.needsBackup(heap.pool.page(vm_buf)),
+        });
+    }
     const rec = try heap.wal.insertReturningStart(&builder);
     bufpage.header(page).pd_lsn = rec.start;
+    if (vm_buf != bufmgr.InvalidBuffer)
+        bufpage.header(heap.pool.page(vm_buf)).pd_lsn = rec.start;
     return .ok;
 }
 
@@ -1571,9 +1621,60 @@ fn finishUpdate(
             .needs_backup = heap.needsBackup(old_page),
         });
     }
+    // VM clears: block 2 = VM covering new page, block 3 = VM
+    // covering old page (only when distinct VM page or only old
+    // cleared; heapam_xlog.h). When both heap pages share one VM
+    // page and both cleared, one buffer covers both clears.
+    var vm_new = bufmgr.InvalidBuffer;
+    var vm_old = bufmgr.InvalidBuffer;
+    defer {
+        if (vm_new != bufmgr.InvalidBuffer) {
+            heap.pool.unlockBuffer(vm_new, .exclusive);
+            heap.pool.unpinBuffer(vm_new);
+        }
+        if (vm_old != bufmgr.InvalidBuffer and vm_old != vm_new) {
+            heap.pool.unlockBuffer(vm_old, .exclusive);
+            heap.pool.unpinBuffer(vm_old);
+        }
+    }
+    if (cleared_new) vm_new = try visibilitymap.pinAndClear(heap.pool, rel.locator, new_block);
+    if (cleared_old) {
+        if (vm_new != bufmgr.InvalidBuffer and
+            visibilitymap.mapBlock(tid.block) == visibilitymap.mapBlock(new_block))
+        {
+            _ = visibilitymap.clearBitsLocked(heap.pool, vm_new, tid.block, visibilitymap.VALID_BITS);
+            vm_old = vm_new;
+        } else {
+            vm_old = try visibilitymap.pinAndClear(heap.pool, rel.locator, tid.block);
+        }
+    }
+    if (vm_new != bufmgr.InvalidBuffer) {
+        try builder.registerBuffer(.{
+            .id = 2, // HEAP_UPDATE_BLKREF_VM_NEW
+            .locator = locatorForWal(rel.locator),
+            .fork = .vm,
+            .block = visibilitymap.mapBlock(new_block),
+            .page = heap.pool.page(vm_new),
+            .needs_backup = heap.needsBackup(heap.pool.page(vm_new)),
+        });
+    }
+    if (vm_old != bufmgr.InvalidBuffer and vm_old != vm_new) {
+        try builder.registerBuffer(.{
+            .id = 3, // HEAP_UPDATE_BLKREF_VM_OLD
+            .locator = locatorForWal(rel.locator),
+            .fork = .vm,
+            .block = visibilitymap.mapBlock(tid.block),
+            .page = heap.pool.page(vm_old),
+            .needs_backup = heap.needsBackup(heap.pool.page(vm_old)),
+        });
+    }
     const rec = try heap.wal.insertReturningStart(&builder);
     bufpage.header(new_page).pd_lsn = rec.start;
     if (new_buf != f.buf) bufpage.header(old_page).pd_lsn = rec.start;
+    if (vm_new != bufmgr.InvalidBuffer)
+        bufpage.header(heap.pool.page(vm_new)).pd_lsn = rec.start;
+    if (vm_old != bufmgr.InvalidBuffer and vm_old != vm_new)
+        bufpage.header(heap.pool.page(vm_old)).pd_lsn = rec.start;
 }
 
 // ---------------------------------------------------------------------
@@ -1952,7 +2053,7 @@ pub fn prunePageLocked(
 
 /// PageRepairFragmentation equivalent: compact LP_NORMAL tuple data
 /// to the end of the page, preserving line-pointer order semantics.
-fn repairFragmentation(page: []u8) void {
+pub fn repairFragmentation(page: []u8) void {
     const hdr = bufpage.header(page);
     const max_off = bufpage.pageGetMaxOffsetNumber(page);
     // Collect live items, sort by current lp_off descending, rewrite

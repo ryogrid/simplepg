@@ -18,8 +18,8 @@
 //! CHECK/FK (0A000), no temp/unlogged tables, DROP DATABASE not
 //! implemented (0A000), index opclass OIDs stored as 0, btbuild
 //! indexes only tuples visible to the building transaction
-//! (SnapshotSelf), VACUUM is page pruning + statistics (no separate
-//! dead-tuple/index cleanup pass yet; design/03 §4.1 item 2 pending).
+//! (SnapshotSelf). VACUUM/ANALYZE run the Phase 5 two-pass vacuum
+//! and sampling analyze in access/heap/vacuum.zig.
 
 const std = @import("std");
 const linux = std.os.linux;
@@ -30,6 +30,8 @@ const ca = @import("../catalog/catalog_access.zig");
 const xact = @import("../access/transam/xact.zig");
 const xlog = @import("../access/transam/xlog.zig");
 const heapam = @import("../access/heap/heapam.zig");
+pub const vacuum = @import("../access/heap/vacuum.zig");
+pub const autovacuum = @import("../postmaster/autovacuum.zig");
 const nbtree = @import("../access/nbtree/nbtree.zig");
 const smgr_mod = @import("../storage/smgr/smgr.zig");
 const relcache = @import("../utils/cache/relcache.zig");
@@ -933,11 +935,14 @@ pub fn indexDescFor(db: *Database, index_rel: *const relcache.Relation, loc: smg
 // ---------------------------------------------------------------------------
 
 /// VACUUM [ANALYZE] / ANALYZE for the named tables (empty = all user
-/// tables in this database). Vacuum prunes every heap page (HOT
-/// chains, LP_DEAD roots) and refreshes FSM via prune; analyze
-/// counts live tuples and writes relpages/reltuples. VACUUM cannot
-/// run inside an explicit transaction block (PostgreSQL rule);
-/// ANALYZE can.
+/// tables in this database). Phase 5: two-pass lazy vacuum
+/// (vacuum.zig: prune/mark-dead/freeze/VM, index bulk delete, heap
+/// cleanup) and sampling ANALYZE storing per-column statistics in
+/// the in-memory stats store for the planner. pg_class
+/// relpages/reltuples/relallvisible/relallfrozen/relfrozenxid are
+/// updated from the vacuum/analyze results. VACUUM cannot run
+/// inside an explicit transaction block (PostgreSQL rule); ANALYZE
+/// can.
 pub fn vacuumAnalyze(
     db: *Database,
     tables: []const []const u8,
@@ -976,35 +981,127 @@ pub fn vacuumAnalyze(
         const rel = (try db.relationByOid(rel_oid)) orelse continue;
         if (rel.rd_rel.relkind != 'r') continue;
         const hrel = try db.heapRel(rel);
-        const nblocks = db.cluster.smgr.nblocks(hrel.locator, .main) catch 0;
+        var vac_result: ?vacuum.Result = null;
         if (do_vacuum) {
-            var block: u32 = 0;
-            while (block < nblocks) : (block += 1) {
-                const buf = try db.cluster.pool.readBuffer(hrel.locator, .main, block);
-                db.cluster.pool.lockBuffer(buf, .exclusive);
-                _ = heapam.prunePageLocked(&db.cluster.heap, hrel, buf, block, db.backend.txnCtx()) catch 0;
-                db.cluster.pool.unlockBuffer(buf, .exclusive);
-                db.cluster.pool.unpinBuffer(buf);
+            // Index descriptors for pass 2 (btbulkdelete).
+            var indexes = std.ArrayList(nbtree.IndexDesc).empty;
+            defer indexes.deinit(alloc);
+            for (rel.rd_indexlist) |idx_oid| {
+                const idx_rel = (try db.relationByOid(idx_oid)) orelse continue;
+                try indexes.append(alloc, try indexDescFor(db, idx_rel, db.locatorFor(idx_rel)));
             }
+            vac_result = try vacuum.vacuumRelation(
+                &db.cluster.heap, hrel, indexes.items, db.backend.txnCtx(), .{},
+            );
+            vacuum.noteVacuumed(db.db_oid, rel_oid, vac_result.?.live_tuples);
         }
+        var ana_result: ?vacuum.AnalyzeResult = null;
         if (do_analyze) {
             const snapshot = try db.backend.getSnapshot();
-            var scan = try heapam.heapBeginScan(&db.cluster.heap, hrel, snapshot, db.backend.txnCtx(), .mvcc);
-            defer scan.deinit();
-            var count: u64 = 0;
-            while (try scan.getNext()) |_| count += 1;
-            const rows = try db.catalogCollect(1259, "oid", rel_oid);
-            if (rows.len > 0) {
-                set(rows[0].values, 1259, "relpages", I(nblocks));
-                set(rows[0].values, 1259, "reltuples", Datum.fromFloat(@floatFromInt(count)));
-                try db.catalogUpdate(1259, rows[0].tid, rows[0].values);
-            }
-            try db.backend.registerInvalidation(db.db_oid, rel_oid);
-            db.evictRelation(rel_oid);
+            ana_result = try vacuum.analyzeRelation(
+                &db.cluster.heap, hrel, snapshot, db.backend.txnCtx(), 10000,
+            );
+            vacuum.storeStats(db.db_oid, rel_oid, ana_result.?.stats);
+            db.cluster.heap.alloc.free(ana_result.?.stats); // storeStats copies
+            vacuum.noteAnalyzed(db.db_oid, rel_oid, ana_result.?.live_tuples);
         }
+        // pg_class statistics update.
+        const rows = try db.catalogCollect(1259, "oid", rel_oid);
+        if (rows.len > 0) {
+            const row = rows[0].values;
+            if (vac_result) |vr| {
+                set(row, 1259, "relpages", I(vr.pages));
+                set(row, 1259, "reltuples", Datum.fromFloat(@floatFromInt(vr.live_tuples)));
+                set(row, 1259, "relallvisible", I(vr.all_visible_pages));
+                set(row, 1259, "relallfrozen", I(vr.all_frozen_pages));
+                const old_frozen: u32 = @intCast(get(row, 1259, "relfrozenxid").int);
+                // relfrozenxid never moves backwards.
+                const new_frozen = if (@import("../access/transam/xid.zig").transactionIdPrecedes(old_frozen, vr.relfrozenxid))
+                    vr.relfrozenxid
+                else
+                    old_frozen;
+                set(row, 1259, "relfrozenxid", I(new_frozen));
+            }
+            if (ana_result) |ar| {
+                set(row, 1259, "relpages", I(ar.pages));
+                set(row, 1259, "reltuples", Datum.fromFloat(@floatFromInt(ar.live_tuples)));
+            }
+            try db.catalogUpdate(1259, rows[0].tid, row);
+        }
+        try db.backend.registerInvalidation(db.db_oid, rel_oid);
+        db.evictRelation(rel_oid);
+        db.backend.commandCounterIncrement();
     }
-    db.backend.commandCounterIncrement();
 }
+
+/// Autovacuum hooks bound to one Database session (the coordinator
+/// owns the session and the thread lifecycle; the worker thread
+/// must be the session's only user while running). list_relations
+/// reports user tables in this database with pg_class reltuples and
+/// the stats-lite counters; vacuum/analyze run as their own
+/// implicit transactions via the backend statement protocol.
+pub const AutovacuumBinding = struct {
+    db: *Database,
+
+    pub fn hooks(self: *AutovacuumBinding) autovacuum.Hooks {
+        return .{
+            .ctx = self,
+            .list_relations = listRelations,
+            .vacuum_relation = vacuumOne,
+            .analyze_relation = analyzeOne,
+        };
+    }
+
+    fn listRelations(ctx: *anyopaque, alloc: Allocator) anyerror![]autovacuum.RelStats {
+        const self: *AutovacuumBinding = @ptrCast(@alignCast(ctx));
+        const db = self.db;
+        var out = std.ArrayList(autovacuum.RelStats).empty;
+        const Ctx = struct {
+            db: *Database,
+            out: *std.ArrayList(autovacuum.RelStats),
+            alloc: Allocator,
+            fn cb(c: *@This(), values: []const Datum, _: heapam.ItemPointer) !void {
+                const kind = get(values, 1259, "relkind");
+                if (kind.isNull() or kind.bytes.len == 0 or kind.bytes[0] != 'r') return;
+                if (get(values, 1259, "relisshared").bool) return;
+                const oid: Oid = @intCast(get(values, 1259, "oid").int);
+                const counter = vacuum.counterFor(c.db.db_oid, oid);
+                try c.out.append(c.alloc, .{
+                    .db_oid = c.db.db_oid,
+                    .rel_oid = oid,
+                    .reltuples = get(values, 1259, "reltuples").asFloat(),
+                    .n_dead = counter.n_dead,
+                    .n_mod_since_analyze = counter.n_mod_since_analyze,
+                });
+            }
+        };
+        var c = Ctx{ .db = db, .out = &out, .alloc = alloc };
+        try db.backend.statementBegin();
+        defer db.backend.statementEnd() catch {};
+        try db.scanCatalog(1259, &c, Ctx.cb);
+        return out.toOwnedSlice(alloc);
+    }
+
+    fn runOne(ctx: *anyopaque, rel_oid: u32, do_vacuum: bool, do_analyze: bool) anyerror!void {
+        const self: *AutovacuumBinding = @ptrCast(@alignCast(ctx));
+        const db = self.db;
+        try db.backend.statementBegin();
+        const rel = (try db.relationByOid(rel_oid)) orelse {
+            try db.backend.statementEnd();
+            return;
+        };
+        const name = try db.arenaAllocator().dupe(u8, rel.rd_rel.relname);
+        errdefer db.backend.statementError() catch {};
+        try vacuumAnalyze(db, &.{name}, do_vacuum, do_analyze);
+        try db.backend.statementEnd();
+    }
+    fn vacuumOne(ctx: *anyopaque, _: u32, rel_oid: u32) anyerror!void {
+        return runOne(ctx, rel_oid, true, false);
+    }
+    fn analyzeOne(ctx: *anyopaque, _: u32, rel_oid: u32) anyerror!void {
+        return runOne(ctx, rel_oid, false, true);
+    }
+};
 
 // ---------------------------------------------------------------------------
 // Parse-tree adapters
@@ -1519,4 +1616,202 @@ test "row lock wait and deadlock detection" {
     } else {
         _ = try db_a.backend.commit();
     }
+}
+
+test "phase5 vacuum: churn, VM, index cleanup, freeze, analyze, autovacuum" {
+    var tc = try TestCluster.init();
+    defer tc.deinit();
+    const alloc = testing.allocator;
+    var db = try ca.Database.open(tc.cluster, alloc, "postgres");
+    defer db.close();
+
+    try db.backend.statementBegin();
+    const table_oid = try createTable(db, null, "v", &.{
+        .{ .name = "id", .type_oid = types.INT4OID, .primary_key = true },
+        .{ .name = "val", .type_oid = types.INT4OID },
+        .{ .name = "pad", .type_oid = types.TEXTOID },
+    }, &.{}, &.{}, .{});
+    try db.backend.statementEnd();
+    try db.backend.statementBegin();
+    const val_idx_oid = try createIndex(db, .{
+        .table_oid = table_oid,
+        .columns = &.{.{ .name = "val" }},
+    });
+    try db.backend.statementEnd();
+
+    const rel = (try db.relationByOid(table_oid)).?;
+    const pk_idx_oid = rel.rd_pkindex;
+    const pad_arr: [200]u8 = @splat(0x78); const pad: []const u8 = &pad_arr;
+
+    // Insert 100 rows with index maintenance (executor equivalent).
+    const insertIdx = struct {
+        fn f(db_: *Database, table_oid_: Oid, pk_: Oid, val_idx_: Oid, values: []const Datum) !heapam.ItemPointer {
+            _ = try db_.backend.ensureXid();
+            const r = (try db_.relationByOid(table_oid_)).?;
+            const hrel = try db_.heapRel(r);
+            const tid = try heapam.heapInsert(&db_.cluster.heap, hrel, values, db_.backend.txnCtx(), .{});
+            for ([_]Oid{ pk_, val_idx_ }) |idx_oid| {
+                const idx_rel = (try db_.relationByOid(idx_oid)).?;
+                var desc = try indexDescFor(db_, idx_rel, db_.locatorFor(idx_rel));
+                desc.unique = false; // no visibility callback in test helper
+                const key = if (idx_oid == pk_) values[0] else values[1];
+                try nbtree.btinsert(.{
+                    .pool = &db_.cluster.pool,
+                    .wal = db_.cluster.wal,
+                    .alloc = db_.arenaAllocator(),
+                    .xid = db_.backend.xid,
+                    .redo_lsn = db_.cluster.heap.redo_lsn.load(.acquire),
+                }, desc, &.{key}, .{ .block = tid.block, .offset = tid.offset }, null);
+            }
+            return tid;
+        }
+    }.f;
+
+    var tids: [101]heapam.ItemPointer = undefined;
+    for (1..101) |i| {
+        try db.backend.statementBegin();
+        const val: Datum = if (i % 10 == 3) Datum.null_datum else Datum.fromInt(@intCast(i));
+        tids[i] = try insertIdx(db, table_oid, pk_idx_oid, val_idx_oid, &.{
+            Datum.fromInt(@intCast(i)), val, Datum.fromBytes(pad),
+        });
+        try db.backend.statementEnd();
+    }
+    const hrel0 = try db.heapRel((try db.relationByOid(table_oid)).?);
+    const pages_before = try heapam.heapNblocks(&db.cluster.heap, hrel0);
+    try testing.expect(pages_before >= 2);
+
+    // Delete even ids; update id%5==1 (val indexed -> non-HOT).
+    for (1..101) |i| {
+        if (i % 2 == 0) {
+            try db.backend.statementBegin();
+            _ = try db.backend.ensureXid();
+            const r = (try db.relationByOid(table_oid)).?;
+            const hrel = try db.heapRel(r);
+            var tmfd = heapam.TM_FailureData{};
+            const res = try heapam.heapDelete(&db.cluster.heap, hrel, tids[i], db.backend.txnCtx(), &tmfd);
+            try testing.expectEqual(heapam.TM_Result.ok, res);
+            try db.backend.statementEnd();
+        } else if (i % 5 == 1) {
+            try db.backend.statementBegin();
+            _ = try db.backend.ensureXid();
+            const r = (try db.relationByOid(table_oid)).?;
+            const hrel = try db.heapRel(r);
+            var tmfd = heapam.TM_FailureData{};
+            const upd = try heapam.heapUpdate(&db.cluster.heap, hrel, tids[i], &.{
+                Datum.fromInt(@intCast(i)), Datum.fromInt(@intCast(i + 1000)), Datum.fromBytes(pad),
+            }, db.backend.txnCtx(), &tmfd);
+            try testing.expectEqual(heapam.TM_Result.ok, upd.result);
+            try testing.expect(!upd.hot);
+            // Index maintenance for the new version.
+            for ([_]Oid{ pk_idx_oid, val_idx_oid }) |idx_oid| {
+                const idx_rel = (try db.relationByOid(idx_oid)).?;
+                var desc = try indexDescFor(db, idx_rel, db.locatorFor(idx_rel));
+                desc.unique = false;
+                const key = if (idx_oid == pk_idx_oid) Datum.fromInt(@intCast(i)) else Datum.fromInt(@intCast(i + 1000));
+                try nbtree.btinsert(.{
+                    .pool = &db.cluster.pool,
+                    .wal = db.cluster.wal,
+                    .alloc = db.arenaAllocator(),
+                    .xid = db.backend.xid,
+                    .redo_lsn = db.cluster.heap.redo_lsn.load(.acquire),
+                }, desc, &.{key}, .{ .block = upd.new_tid.block, .offset = upd.new_tid.offset }, null);
+            }
+            tids[i] = upd.new_tid;
+            try db.backend.statementEnd();
+        }
+    }
+
+    // VACUUM ANALYZE.
+    try runStmt(db, vacuumAnalyze, .{ &[_][]const u8{"v"}, true, true });
+
+    try db.backend.statementBegin();
+    try testing.expectEqual(@as(usize, 50), try countRows(db, table_oid));
+    try db.backend.statementEnd();
+
+    // pg_class stats updated.
+    const rel2 = (try db.relationByOid(table_oid)).?;
+    try testing.expectEqual(@as(f32, 50), rel2.rd_rel.reltuples);
+    const rows = try db.catalogCollect(1259, "oid", table_oid);
+    try testing.expect(get(rows[0].values, 1259, "relallvisible").int >= 1);
+    try testing.expect(get(rows[0].values, 1259, "relfrozenxid").int > 2);
+
+    // VM bits set on heap pages; all live tuples frozen.
+    const hrel = try db.heapRel(rel2);
+    const vm_mod = heapam.visibilitymap;
+    var vm_visible: u32 = 0;
+    for (0..pages_before) |b| {
+        const bits = try vm_mod.getStatus(&db.cluster.pool, hrel.locator, @intCast(b));
+        if (bits & vm_mod.ALL_VISIBLE != 0) vm_visible += 1;
+    }
+    try testing.expect(vm_visible >= 1);
+    {
+        var scan = try heapam.heapBeginScan(&db.cluster.heap, hrel, null, .{}, .any);
+        defer scan.deinit();
+        var live_seen: usize = 0;
+        while (try scan.getNext()) |tid| {
+            _ = tid;
+            live_seen += 1;
+        }
+        // .any scan returns chain heads only: 50 live rows.
+        try testing.expectEqual(@as(usize, 50), live_seen);
+    }
+
+    // Index scans see no dead entries: val index has 50 entries.
+    {
+        const idx_rel = (try db.relationByOid(val_idx_oid)).?;
+        const desc = try indexDescFor(db, idx_rel, db.locatorFor(idx_rel));
+        var scan = try nbtree.btbeginscan(.{
+            .pool = &db.cluster.pool,
+            .wal = db.cluster.wal,
+            .alloc = alloc,
+            .xid = 0,
+        }, desc, &.{}, .forward);
+        defer scan.deinit();
+        var values: [nbtree.INDEX_MAX_KEYS]Datum = undefined;
+        var n: usize = 0;
+        while (try scan.next(&values)) |_| n += 1;
+        try testing.expectEqual(@as(usize, 50), n);
+    }
+
+    // ANALYZE stats: val null for id%10==3 (10 of 50 live), ndistinct 40.
+    const stats = vacuum.getStats(alloc, db.db_oid, table_oid);
+    defer alloc.free(stats);
+    try testing.expectEqual(@as(usize, 3), stats.len);
+    try testing.expectApproxEqAbs(@as(f64, 40), stats[1].ndistinct, 0.01);
+    try testing.expectApproxEqAbs(@as(f64, 0.2), stats[1].null_frac, 0.001);
+    try testing.expectApproxEqAbs(@as(f64, 50), stats[0].ndistinct, 0.01);
+
+    // Insert into a vacuumed page clears its VM all-visible bit.
+    try db.backend.statementBegin();
+    const new_tid = try insertIdx(db, table_oid, pk_idx_oid, val_idx_oid, &.{
+        Datum.fromInt(151), Datum.fromInt(151), Datum.fromBytes(pad),
+    });
+    try db.backend.statementEnd();
+    const bits_after_insert = try vm_mod.getStatus(&db.cluster.pool, hrel.locator, new_tid.block);
+    try testing.expect(bits_after_insert & vm_mod.ALL_VISIBLE == 0);
+
+    // FSM reuse: insert 50 more rows; heap must not grow past the
+    // pre-vacuum page count (dead space reclaimed).
+    for (101..151) |i| {
+        try db.backend.statementBegin();
+        _ = try insertIdx(db, table_oid, pk_idx_oid, val_idx_oid, &.{
+            Datum.fromInt(@intCast(i)), Datum.fromInt(@intCast(i)), Datum.fromBytes(pad),
+        });
+        try db.backend.statementEnd();
+    }
+    const pages_after = try heapam.heapNblocks(&db.cluster.heap, hrel);
+    try testing.expect(pages_after <= pages_before + 1);
+
+    // Insert into an all-visible page cleared its VM bit (the pages
+    // that received inserts are no longer all-visible; at minimum
+    // the first insert target page lost the bit if it had it).
+    // Autovacuum binding: force counters over threshold, run cycle.
+    for (0..200) |_| vacuum.noteDead(db.db_oid, table_oid);
+    var binding = AutovacuumBinding{ .db = db };
+    const av = try autovacuum.Autovacuum.init(alloc, binding.hooks(), .{});
+    defer av.deinit();
+    const actions = av.runCycle();
+    try testing.expect(actions >= 1);
+    try testing.expect(av.vacuums_run.load(.monotonic) >= 1);
+    try testing.expectEqual(@as(i64, 0), vacuum.counterFor(db.db_oid, table_oid).n_dead);
 }

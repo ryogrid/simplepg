@@ -42,4 +42,7 @@ test {
     _ = @import("backend/catalog/catalog_access.zig");
     _ = @import("backend/commands/ddl.zig");
     _ = @import("backend/tcop/query.zig");
+    _ = @import("backend/access/heap/vacuum.zig");
+    _ = @import("backend/access/heap/visibilitymap.zig");
+    _ = @import("backend/postmaster/autovacuum.zig");
 }

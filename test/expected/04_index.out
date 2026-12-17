@@ -1,0 +1,67 @@
+drop table if exists ix1;
+NOTICE: table "ix1" does not exist, skipping
+DROP TABLE
+create table ix1 (a int, b text, c int);
+CREATE TABLE
+insert into ix1 values (1, 'row1', 10), (2, 'row2', 20), (3, 'row3', 30), (4, 'row4', 40), (5, 'row5', 50), (6, 'row6', 60), (7, 'row7', 70), (8, 'row8', 80), (9, 'row9', 90), (10, 'row10', 100), (11, 'row11', 110), (12, 'row12', 120), (13, 'row13', 130), (14, 'row14', 140), (15, 'row15', 150), (16, 'row16', 160), (17, 'row17', 170), (18, 'row18', 180), (19, 'row19', 190), (20, 'row20', 200), (21, 'row21', 210), (22, 'row22', 220), (23, 'row23', 230), (24, 'row24', 240), (25, 'row25', 250), (26, 'row26', 260), (27, 'row27', 270), (28, 'row28', 280), (29, 'row29', 290), (30, 'row30', 300), (31, 'row31', 310), (32, 'row32', 320), (33, 'row33', 330), (34, 'row34', 340), (35, 'row35', 350), (36, 'row36', 360), (37, 'row37', 370), (38, 'row38', 380), (39, 'row39', 390), (40, 'row40', 400), (41, 'row41', 410), (42, 'row42', 420), (43, 'row43', 430), (44, 'row44', 440), (45, 'row45', 450), (46, 'row46', 460), (47, 'row47', 470), (48, 'row48', 480), (49, 'row49', 490), (50, 'row50', 500);
+INSERT 0 50
+create index ix1_a_idx on ix1 (a);
+CREATE INDEX
+explain select * from ix1 where a = 42;
+QUERY PLAN
+Index Scan using ix1_a_idx on ix1  (cost=0.25..2.74 rows=5 width=40)
+    Index Cond: (a = 42)
+(2 rows)
+EXPLAIN
+select * from ix1 where a = 42;
+a | b | c
+42 | row42 | 420
+(1 row)
+SELECT 1
+explain select * from ix1 where c = 420;
+QUERY PLAN
+Seq Scan on ix1  (cost=0.00..13.50 rows=5 width=40)
+    Filter: (c = 420)
+(2 rows)
+EXPLAIN
+create unique index ix1_c_idx on ix1 (c);
+CREATE INDEX
+insert into ix1 values (101, 'dup-c', 420);
+ERROR: 23505: duplicate key value violates unique constraint "ix1_c_idx"
+DETAIL: Key (c)=(420) already exists.
+select count(*) from ix1;
+count
+50
+(1 row)
+SELECT 1
+drop table if exists ix2;
+NOTICE: table "ix2" does not exist, skipping
+DROP TABLE
+create table ix2 (a int, b text);
+CREATE TABLE
+insert into ix2 values (2, 'two'), (1, 'one'), (3, 'three');
+INSERT 0 3
+alter table ix2 add primary key (a);
+ALTER TABLE
+insert into ix2 values (1, 'dup');
+ERROR: 23505: duplicate key value violates unique constraint "ix2_pkey"
+DETAIL: Key (a)=(1) already exists.
+explain select * from ix2 where a = 2;
+QUERY PLAN
+Index Scan using ix2_pkey on ix2  (cost=0.25..2.67 rows=1 width=36)
+    Index Cond: (a = 2)
+(2 rows)
+EXPLAIN
+select * from ix2 order by a;
+a | b
+1 | one
+2 | two
+3 | three
+(3 rows)
+SELECT 3
+insert into ix2 values (null, 'null-pk');
+ERROR: 23502: null value in column "a" of relation "ix2" violates not-null constraint
+drop table ix1;
+DROP TABLE
+drop table ix2;
+DROP TABLE

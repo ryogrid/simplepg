@@ -6,7 +6,9 @@
 // tcop/backend.zig + tcop/dispatch.zig with the real QueryExecutor
 // (tcop/query.zig). Cluster open runs crash recovery
 // (catalog_access.openCluster); checkpointer/bgwriter/walwriter
-// threads run alongside (postmaster/checkpointer.zig).
+// threads run alongside (postmaster/checkpointer.zig), plus the
+// autovacuum-lite worker (postmaster/autovacuum.zig) bound to a
+// dedicated session on the postgres database.
 //
 // Options: -D DIR (data directory), -p PORT, -k DIR (unix socket
 // directory, "" disables), -c name=value (any GUC), --help, --version.
@@ -21,6 +23,8 @@ const dispatch = @import("backend/tcop/dispatch.zig");
 const query_mod = @import("backend/tcop/query.zig");
 const catalog_access = @import("backend/catalog/catalog_access.zig");
 const checkpointer_mod = @import("backend/postmaster/checkpointer.zig");
+const autovacuum_mod = @import("backend/postmaster/autovacuum.zig");
+const ddl = @import("backend/commands/ddl.zig");
 const elog = @import("backend/utils/error/elog.zig");
 const guc = @import("backend/utils/misc/guc.zig");
 const bootstrap = @import("backend/catalog/bootstrap.zig");
@@ -470,6 +474,54 @@ pub fn main(init: std.process.Init) !void {
         stderr.flush() catch {};
         std.process.exit(1);
     };
+
+    // Autovacuum-lite (design/03 §4): one worker thread bound to a
+    // dedicated session on the postgres database. Limitation: only
+    // that database is covered; relations in databases created
+    // later are not vacuumed until per-database workers land.
+    // Failure to start is non-fatal (the server still serves; dead
+    // tuples accumulate), unlike the checkpointer.
+    var autovacuum_state: ?struct {
+        db: *catalog_access.Database,
+        binding: ddl.AutovacuumBinding,
+        worker: *autovacuum_mod.Autovacuum,
+    } = null;
+    defer if (autovacuum_state) |*av| {
+        av.worker.deinit(); // stops and joins the thread
+        av.db.close();
+    };
+    if (catalog_access.Database.open(cluster, alloc, "postgres")) |av_db| {
+        autovacuum_state = .{
+            .db = av_db,
+            .binding = .{ .db = av_db },
+            .worker = undefined,
+        };
+        if (autovacuum_mod.Autovacuum.init(alloc, autovacuum_state.?.binding.hooks(), .{})) |worker| {
+            autovacuum_state.?.worker = worker;
+            worker.start() catch |err| {
+                var stderr_buffer: [1024]u8 = undefined;
+                var stderr_writer = std.Io.File.stderr().writer(init.io, &stderr_buffer);
+                const stderr = &stderr_writer.interface;
+                stderr.print("simplepg: autovacuum disabled: {s}\n", .{@errorName(err)}) catch {};
+                stderr.flush() catch {};
+            };
+        } else |err| {
+            var stderr_buffer: [1024]u8 = undefined;
+            var stderr_writer = std.Io.File.stderr().writer(init.io, &stderr_buffer);
+            const stderr = &stderr_writer.interface;
+            stderr.print("simplepg: autovacuum disabled: {s}\n", .{@errorName(err)}) catch {};
+            stderr.flush() catch {};
+            av_db.close();
+            autovacuum_state = null;
+        }
+    } else |err| {
+        var stderr_buffer: [1024]u8 = undefined;
+        var stderr_writer = std.Io.File.stderr().writer(init.io, &stderr_buffer);
+        const stderr = &stderr_writer.interface;
+        stderr.print("simplepg: autovacuum disabled: {s}\n", .{@errorName(err)}) catch {};
+        stderr.flush() catch {};
+        elog.flushErrorState();
+    }
 
     var server_state = ServerState{ .cluster = cluster };
     const server_handler = backend_mod.Handler{

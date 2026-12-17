@@ -506,15 +506,17 @@ const Recovery = struct {
     }
 
     /// Clear visibility-map bits for a heap block (heap_xlog_vm_clear).
-    /// VM fork page: 2 bits per heap block, 32768 heap blocks per VM
-    /// page. bits: 1 = all-visible, 2 = all-frozen (visibilitymapdefs.h).
+    /// VM fork page (visibilitymap.c, REL_19_0): bitmap at
+    /// PageGetContents (offset MAXALIGN(SizeOfPageHeaderData)=24),
+    /// MAPSIZE=8168 bytes, 2 bits per heap block, 32672 heap blocks
+    /// per VM page. bits: 1 = all-visible, 2 = all-frozen.
     fn vmClear(self: *Recovery, rec: *const xlog.Record, heap_blk: *const xlog.ParsedBlock, vm_id: u8, bits: u8) !void {
         const vm_blk = blockById(rec, vm_id) orelse return;
         if (self.isDone(vm_id)) return;
         const r = try self.readBufferForRedo(rec, vm_blk);
         if (!r.needs_redo) return;
         const heap_block = heap_blk.block;
-        const byte_off = (heap_block % (BLCKSZ * 4)) / 4;
+        const byte_off = 24 + (heap_block % 32672) / 4;
         const shift: u3 = @intCast((heap_block % 4) * 2);
         const mask: u8 = bits << shift;
         if (r.entry.page[byte_off] & mask != 0) {
@@ -528,7 +530,7 @@ const Recovery = struct {
         if (self.isDone(vm_id)) return;
         const r = try self.readBufferForRedo(rec, vm_blk);
         if (!r.needs_redo) return;
-        const byte_off = (heap_block % (BLCKSZ * 4)) / 4;
+        const byte_off = 24 + (heap_block % 32672) / 4;
         const shift: u3 = @intCast((heap_block % 4) * 2);
         r.entry.page[byte_off] |= bits << shift;
         self.cache.markDirty(r.entry, rec.end_lsn);
@@ -1046,8 +1048,13 @@ fn heapUpdateRedo(self: *Recovery, rec: *const xlog.Record, hot: bool) !void {
 
     if (flags & XLH_UPDATE_NEW_ALL_VISIBLE_CLEARED != 0)
         try self.vmClear(rec, new_blk, 2, VM_VALID_BITS);
-    if (flags & XLH_UPDATE_OLD_ALL_VISIBLE_CLEARED != 0 and Recovery.blockById(rec, 3) != null)
-        try self.vmClear(rec, old_blk, 3, VM_VALID_BITS);
+    if (flags & XLH_UPDATE_OLD_ALL_VISIBLE_CLEARED != 0) {
+        if (Recovery.blockById(rec, 3) != null)
+            try self.vmClear(rec, old_blk, 3, VM_VALID_BITS)
+        else if (Recovery.blockById(rec, 2) != null)
+            // Both heap pages share one VM page (block 2 covers both).
+            try self.vmClear(rec, old_blk, 2, VM_VALID_BITS);
+    }
 
     // Old tuple version. Keep a copy: prefix/suffix reconstruction and
     // same-page pageAddItem may move/replace page contents.
@@ -1550,16 +1557,25 @@ fn btreeVacuumDeleteRedo(self: *Recovery, rec: *const xlog.Record, is_delete: bo
     const r = try self.readBufferForRedo(rec, blk);
     if (!r.needs_redo) return;
     if (blk.data.len < 2 * @as(usize, ndeleted)) return RedoError.CorruptRecord;
-    var i: u16 = 0;
-    while (i < ndeleted) : (i += 1) {
-        const off = rd16(blk.data, 2 * i);
-        if (off >= 1 and off <= bufpage.pageGetMaxOffsetNumber(r.entry.page)) {
-            bufpage.pageGetItemId(r.entry.page, off).* = .{
-                .lp_off = 0,
-                .lp_flags = bufpage.LP_UNUSED,
-                .lp_len = 0,
-            };
+    // PageIndexMultiDelete: remove line pointers, shift the rest.
+    {
+        const page = r.entry.page;
+        const max_off = bufpage.pageGetMaxOffsetNumber(page);
+        var keep: std.ArrayList(bufpage.ItemIdData) = .empty;
+        defer keep.deinit(self.alloc);
+        var o: u16 = 1;
+        while (o <= max_off) : (o += 1) {
+            var deleted = false;
+            var i: u16 = 0;
+            while (i < ndeleted) : (i += 1) {
+                if (rd16(blk.data, 2 * i) == o) deleted = true;
+            }
+            if (!deleted) try keep.append(self.alloc, bufpage.pageGetItemId(page, o).*);
         }
+        for (keep.items, 0..) |id, idx| {
+            bufpage.pageGetItemId(page, @intCast(idx + 1)).* = id;
+        }
+        bufpage.header(page).pd_lower -= @intCast(4 * (max_off - keep.items.len));
     }
     try pageRepairFragmentation(self.alloc, r.entry.page);
     self.cache.markDirty(r.entry, rec.end_lsn);

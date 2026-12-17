@@ -38,6 +38,7 @@
 
 const std = @import("std");
 const heap = @import("../access/heap/heapam.zig");
+const vacuum = @import("../access/heap/vacuum.zig");
 const nbtree = @import("../access/nbtree/nbtree.zig");
 const bufmgr = @import("../storage/buffer/bufmgr.zig");
 const bufpage = @import("../storage/page/bufpage.zig");
@@ -108,6 +109,7 @@ pub const Op = enum {
     mul,
     div,
     mod,
+    pow, // ^ (float8 power)
     neg, // unary
     eq,
     ne,
@@ -602,7 +604,7 @@ fn evalOp(env: *Env, expr: *const Expr, op: Op, args: []const *const Expr, ec: E
             const m = likeMatch(a.asBytes(), b.asBytes(), insensitive);
             return Datum.fromBool(if (op == .like or op == .ilike) m else !m);
         },
-        .add, .sub, .mul, .div, .mod => {
+        .add, .sub, .mul, .div, .mod, .pow => {
             if (isTimestampType(at) and isTimestampType(bt) and op == .sub) {
                 // Deviation: interval type deferred; microseconds int8.
                 return Datum.fromInt(a.asTimestamp() -% b.asTimestamp());
@@ -618,10 +620,10 @@ fn evalOp(env: *Env, expr: *const Expr, op: Op, args: []const *const Expr, ec: E
                     .add => x + y,
                     .sub => x - y,
                     .mul => x * y,
-                    .div => blk: {
-                        if (y == 0) return raise(elog.Sqlstate.division_by_zero, "division by zero", .{});
-                        break :blk x / y;
-                    },
+                    // IEEE semantics: x/0 = ±Infinity, 0/0 = NaN
+                    // (integer division by zero still raises 22012).
+                    .div => x / y,
+                    .pow => std.math.pow(f64, x, y),
                     .mod => blk: {
                         if (y == 0) return raise(elog.Sqlstate.division_by_zero, "division by zero", .{});
                         break :blk @rem(x, y);
@@ -647,7 +649,7 @@ fn evalOp(env: *Env, expr: *const Expr, op: Op, args: []const *const Expr, ec: E
                     if (y == 0) return raise(elog.Sqlstate.division_by_zero, "division by zero", .{});
                     break :blk @rem(x, y);
                 },
-                else => unreachable,
+                else => unreachable, // .pow always resolves to float8
             };
             return Datum.fromInt(try checkIntRange(expr.result_type, r));
         },
@@ -734,7 +736,14 @@ fn evalFunc(env: *Env, expr: *const Expr, func: Func, args: []const *const Expr,
             var parts = std.ArrayList([]const u8).empty;
             for (args) |a| {
                 const v = try evalExpr(env, a, ec);
-                if (!v.isNull()) parts.append(env.alloc, try datumToText(env, v, a.result_type)) catch return oom();
+                if (!v.isNull()) {
+                    // concat() casts via text: bool renders true/false.
+                    const part = if (a.result_type == types.BOOLOID)
+                        (if (v.asBool()) "true" else "false")
+                    else
+                        try datumToText(env, v, a.result_type);
+                    parts.append(env.alloc, part) catch return oom();
+                }
             }
             const out = std.mem.concat(env.alloc, u8, parts.items) catch return oom();
             return Datum.fromBytes(out);
@@ -762,7 +771,12 @@ fn evalFunc(env: *Env, expr: *const Expr, func: Func, args: []const *const Expr,
             const n = std.unicode.utf8CountCodepoints(trimmed) catch trimmed.len;
             return Datum.fromInt(@intCast(n));
         },
-        .octet_length => return Datum.fromInt(@intCast(vals[0].asBytes().len)),
+        .octet_length => {
+            // bpchar octet_length ignores trailing spaces (bpcharoctetlen).
+            const s = vals[0].asBytes();
+            const trimmed = if (args[0].result_type == types.BPCHAROID) types.bpcharOut(s) else s;
+            return Datum.fromInt(@intCast(trimmed.len));
+        },
         .lower, .upper => {
             const s = vals[0].asBytes();
             const out = env.alloc.dupe(u8, s) catch return oom();
@@ -830,7 +844,7 @@ pub fn castDatum(env: *Env, v: Datum, from: Oid, to: Oid, typmod: i32) Error!Dat
             return Datum.fromInt(try checkIntRange(to, @intFromFloat(@round(f))));
         }
         if (isStringType(from)) {
-            const parsed = types.intIn(v.asBytes()) catch |err| return mapTypeInputError(err, to, v.asBytes());
+            const parsed = types.intIn(v.asBytes()) catch |err| return mapTypeInputError(err, to, v.asBytes(), -1);
             return Datum.fromInt(try checkIntRange(to, parsed));
         }
         if (from == types.BOOLOID) return Datum.fromInt(if (v.asBool()) 1 else 0);
@@ -842,25 +856,30 @@ pub fn castDatum(env: *Env, v: Datum, from: Oid, to: Oid, typmod: i32) Error!Dat
         } else if (isFloatType(from)) {
             f = v.asFloat();
         } else if (isStringType(from)) {
-            f = types.float8In(v.asBytes()) catch |err| return mapTypeInputError(err, to, v.asBytes());
+            f = types.float8In(v.asBytes()) catch |err| return mapTypeInputError(err, to, v.asBytes(), -1);
         } else return unsupportedCast(from, to);
         if (to == types.FLOAT4OID) f = @as(f32, @floatCast(f));
         return Datum.fromFloat(f);
     }
     if (to == types.BOOLOID) {
         if (isStringType(from)) {
-            const b = types.boolIn(v.asBytes()) catch |err| return mapTypeInputError(err, to, v.asBytes());
+            const b = types.boolIn(v.asBytes()) catch |err| return mapTypeInputError(err, to, v.asBytes(), -1);
             return Datum.fromBool(b);
         }
         if (isIntType(from)) return Datum.fromBool(v.asInt() != 0);
         return unsupportedCast(from, to);
     }
     if (isStringType(to)) {
-        const s = try datumToText(env, v, from);
+        // bool::text is 'true'/'false' (cast via IO differs from the
+        // bool output function, which renders 't'/'f' in result rows).
+        const s = if (from == types.BOOLOID)
+            (if (v.asBool()) "true" else "false")
+        else
+            try datumToText(env, v, from);
         if (to == types.VARCHAROID or to == types.BPCHAROID) {
             const buf = env.alloc.alloc(u8, @max(s.len, if (typmod > 4) @as(usize, @intCast(typmod - 4)) else 0)) catch return oom();
             const out = types.bpcharApplyTypmod(buf, s, typmod, to == types.BPCHAROID) catch |err|
-                return mapTypeInputError(err, to, s);
+                return mapTypeInputError(err, to, s, typmod);
             return Datum.fromBytes(out);
         }
         if (to == types.NAMEOID and s.len > 63) return Datum.fromBytes(s[0..63]);
@@ -870,7 +889,7 @@ pub fn castDatum(env: *Env, v: Datum, from: Oid, to: Oid, typmod: i32) Error!Dat
         if (isTimestampType(from)) return v;
         if (isStringType(from)) {
             const ts = types.timestampIn(v.asBytes(), to == types.TIMESTAMPTZOID) catch |err|
-                return mapTypeInputError(err, to, v.asBytes());
+                return mapTypeInputError(err, to, v.asBytes(), -1);
             return Datum.fromTimestamp(ts);
         }
         return unsupportedCast(from, to);
@@ -882,9 +901,9 @@ fn unsupportedCast(from: Oid, to: Oid) Error {
     return raise(elog.makeSqlstate("42846"), "cannot cast type {s} to {s}", .{ typeName(from), typeName(to) });
 }
 
-pub fn mapTypeInputError(err: types.TypeError, oid: Oid, input_str: []const u8) Error {
+pub fn mapTypeInputError(err: types.TypeError, oid: Oid, input_str: []const u8, typmod: i32) Error {
     var buf: [512]u8 = undefined;
-    const msg = types.inputErrorMessage(&buf, err, oid, input_str);
+    const msg = types.inputErrorMessage(&buf, err, oid, input_str, typmod);
     const state = switch (err) {
         error.NumericOutOfRange => elog.Sqlstate.numeric_value_out_of_range,
         error.StringTooLong => elog.Sqlstate.string_data_right_truncation,
@@ -912,7 +931,7 @@ pub fn coerceToColumn(env: *Env, v: Datum, attr: relcache.AttrDesc, relname: []c
         const need = @max(s.len, if (attr.atttypmod > 4) @as(usize, @intCast(attr.atttypmod - 4)) else 0);
         const buf = env.alloc.alloc(u8, need) catch return oom();
         const out = types.bpcharApplyTypmod(buf, s, attr.atttypmod, attr.atttypid == types.BPCHAROID) catch |err|
-            return mapTypeInputError(err, attr.atttypid, s);
+            return mapTypeInputError(err, attr.atttypid, s, attr.atttypmod);
         return Datum.fromBytes(out);
     }
     return v;
@@ -2062,6 +2081,7 @@ fn execModifyTable(env: *Env, plan: *const Plan, child: *ExecNode, outer: ?*cons
                 const tid = heap.heapInsert(env.heap, rel.heap_rel, values, env.txn, .{}) catch |err|
                     return mapStorageError(err);
                 try insertIntoIndexes(env, rel, values, tid);
+                vacuum.noteInsert(rel.heap_rel.locator.db_oid, rel.relation().rd_id);
                 affected += 1;
                 if (plan.targetlist.len > 0) {
                     var slot = Slot{};
@@ -2106,6 +2126,7 @@ fn modifyOneRow(env: *Env, plan: *const Plan, input: Row, returning: *std.ArrayL
                 return mapStorageError(err);
             switch (result) {
                 .ok => {
+                    vacuum.noteDead(rel.heap_rel.locator.db_oid, rel.relation().rd_id);
                     if (plan.targetlist.len > 0) {
                         var slot = Slot{};
                         slot.storeVirtual(cur.values, cur.tid);
@@ -2153,6 +2174,7 @@ fn modifyOneRow(env: *Env, plan: *const Plan, input: Row, returning: *std.ArrayL
         switch (upd.result) {
             .ok => {
                 if (!upd.hot) try insertIntoIndexes(env, rel, coerced, upd.new_tid);
+                vacuum.noteUpdate(rel.heap_rel.locator.db_oid, rel.relation().rd_id);
                 if (plan.targetlist.len > 0) {
                     var slot = Slot{};
                     slot.storeVirtual(coerced, upd.new_tid);
@@ -2340,6 +2362,7 @@ pub fn copyIn(env: *Env, rel: RelHandle, columns: []const u16, opts: CopyOptions
         const tid = heap.heapInsert(env.heap, rel.heap_rel, coerced, env.txn, .{}) catch |err|
             return mapStorageError(err);
         try insertIntoIndexes(env, rel, coerced, tid);
+        vacuum.noteInsert(rel.heap_rel.locator.db_oid, rel.relation().rd_id);
         count += 1;
     }
     env.rows_affected = count;
@@ -2349,7 +2372,7 @@ pub fn copyIn(env: *Env, rel: RelHandle, columns: []const u16, opts: CopyOptions
 fn copyFieldInput(env: *Env, attr: relcache.AttrDesc, text: []const u8) Error!Datum {
     const buf = env.alloc.alloc(u8, @max(text.len, 64)) catch return oom();
     return types.input(attr.atttypid, text, attr.atttypmod, buf) catch |err|
-        return mapTypeInputError(err, attr.atttypid, text);
+        return mapTypeInputError(err, attr.atttypid, text, attr.atttypmod);
 }
 
 /// Parse one COPY line into fields; null field = SQL NULL.
