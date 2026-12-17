@@ -33,4 +33,13 @@ test {
     _ = @import("backend/utils/error/elog.zig");
     _ = @import("backend/utils/misc/guc.zig");
     _ = @import("backend/utils/mmgr/memory_context.zig");
+    _ = @import("backend/parser/analyze.zig");
+    _ = @import("backend/nodes/primnodes.zig");
+    _ = @import("backend/optimizer/planner.zig");
+    _ = @import("backend/nodes/plannodes.zig");
+    _ = @import("backend/executor/executor.zig");
+    _ = @import("backend/access/transam/xact.zig");
+    _ = @import("backend/catalog/catalog_access.zig");
+    _ = @import("backend/commands/ddl.zig");
+    _ = @import("backend/tcop/query.zig");
 }

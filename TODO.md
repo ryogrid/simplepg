@@ -96,23 +96,23 @@ targets. See the Open questions section of each design document.
 - [x] flex scanner subset (scan.l derived), reentrant
 - [x] bison grammar subset (gram.y derived), pure parser, Zig node
       constructors in per-query arena
-- [ ] Parse analysis: name resolution, coercion graph, operator/function
+- [x] Parse analysis: name resolution, coercion graph, operator/function
       resolution from compiled-in tables + catalogs
-- [ ] Planner Phase 1: seq scan, index scan, nestloop/hash/merge join,
+- [x] Planner Phase 1: seq scan, index scan, nestloop/hash/merge join,
       sort, aggregate, limit, unique, ModifyTable; PG cost constants
-- [ ] Executor: node types for Phase 1 plans, interpreted expressions,
+- [x] Executor: node types for Phase 1 plans, interpreted expressions,
       EvalPlanQual for READ COMMITTED contention
-- [ ] Transactions: BEGIN/COMMIT/ROLLBACK, statement snapshots,
+- [x] Transactions: BEGIN/COMMIT/ROLLBACK, statement snapshots,
       HeapTupleSatisfiesMVCC, row locks, deadlock detection
-- [ ] COPY IN/OUT incl. FREEZE option acceptance; TRUNCATE (pgbench -i)
-- [ ] B-tree search/insert/delete/split (dedup read side; write-side
+- [x] COPY IN/OUT incl. FREEZE option acceptance; TRUNCATE (pgbench -i)
+- [x] B-tree search/insert/delete/split (dedup read side; write-side
       dedup deferrable), unique enforcement
 
 ## Phase 5 — Vacuum and robustness
 
 - [ ] Minimal VACUUM (two-pass) + ANALYZE per D6; autovacuum-lite thread
 - [ ] FSM/VM forks; visibility map maintenance
-- [ ] kill -9 recovery test; page/WAL byte-compatibility checks vs oracle
+- [x] kill -9 recovery test (verified 2026-12-18 live wire test); page/WAL byte-compatibility checks vs oracle
 - [ ] Regression suite grown to cover supported statement surface
 
 ## Phase 6 — Acceptance

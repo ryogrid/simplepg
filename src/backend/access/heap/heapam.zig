@@ -1027,9 +1027,10 @@ pub fn heapInsertTuple(
         var block: BlockNumber = undefined;
         var is_new_page = false;
         if (target == InvalidBlockNumber) {
-            // Extend: create main fork file if absent.
+            // Extend: create main fork file if absent (DDL normally
+            // created it already; an empty file has nblocks == 0 too).
             block = try heapNblocks(heap, rel);
-            if (block == 0)
+            if (block == 0 and !heap.pool.smgr.exists(rel.locator, .main))
                 try heap.pool.smgr.create(rel.locator, .main, false);
             buf = try heap.pool.extendBuffer(rel.locator, .main); // pinned + exclusive lock
             is_new_page = true;

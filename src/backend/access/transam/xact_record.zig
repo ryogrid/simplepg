@@ -236,18 +236,25 @@ pub const DecodedCompletion = struct {
     subxacts: []const TransactionId = &.{},
     relfilelocators: []const RelFileLocator = &.{},
     invals: []const SharedInvalidationMessage = &.{},
+
+    pub fn deinit(self: *const DecodedCompletion, alloc: std.mem.Allocator) void {
+        alloc.free(self.subxacts);
+        alloc.free(self.relfilelocators);
+        alloc.free(self.invals);
+    }
 };
 
-pub const DecodeError = error{TruncatedRecord};
+pub const DecodeError = error{ TruncatedRecord, OutOfMemory };
 
-/// Decode a commit/abort payload. Returned slices borrow from
-/// `payload` (which must outlive them and be suitably aligned for
-/// u32/RelFileLocator reads — WAL main data is MAXALIGNed in
-/// PostgreSQL; callers copying payloads should preserve that).
-/// Unknown xinfo sections (twophase/gid/origin/dropped-stats) stop
-/// decoding of later sections, matching PostgreSQL redo tolerance:
-/// simplepg never emits them.
-pub fn decodeCompletion(info: u8, payload: []const u8) DecodeError!DecodedCompletion {
+/// Decode a commit/abort payload. Section slices are copies made
+/// with `alloc` (free with DecodedCompletion.deinit): the payload
+/// inside a WAL record is not suitably aligned for direct casts
+/// (main data follows a 2-byte DATA_SHORT header), so borrowing
+/// slices would be unaligned. Unknown xinfo sections
+/// (twophase/gid/origin/dropped-stats) stop decoding of later
+/// sections, matching PostgreSQL redo tolerance: simplepg never
+/// emits them.
+pub fn decodeCompletion(alloc: std.mem.Allocator, info: u8, payload: []const u8) DecodeError!DecodedCompletion {
     if (payload.len < 8) return DecodeError.TruncatedRecord;
     var out = DecodedCompletion{
         .xact_time = std.mem.readInt(i64, payload[0..8], .little),
@@ -271,7 +278,9 @@ pub fn decodeCompletion(info: u8, payload: []const u8) DecodeError!DecodedComple
         const n: usize = @intCast(std.mem.readInt(i32, payload[pos..][0..4], .little));
         pos += 4;
         if (payload.len < pos + 4 * n) return DecodeError.TruncatedRecord;
-        out.subxacts = @alignCast(std.mem.bytesAsSlice(TransactionId, payload[pos..][0 .. 4 * n]));
+        const subs = try alloc.alloc(TransactionId, n);
+        @memcpy(std.mem.sliceAsBytes(subs), payload[pos..][0 .. 4 * n]);
+        out.subxacts = subs;
         pos += 4 * n;
     }
     if (out.xinfo.has_relfilelocators) {
@@ -280,7 +289,9 @@ pub fn decodeCompletion(info: u8, payload: []const u8) DecodeError!DecodedComple
         pos += 4;
         const bytes = @sizeOf(RelFileLocator) * n;
         if (payload.len < pos + bytes) return DecodeError.TruncatedRecord;
-        out.relfilelocators = @alignCast(std.mem.bytesAsSlice(RelFileLocator, payload[pos..][0..bytes]));
+        const locs = try alloc.alloc(RelFileLocator, n);
+        @memcpy(std.mem.sliceAsBytes(locs), payload[pos..][0..bytes]);
+        out.relfilelocators = locs;
         pos += bytes;
     }
     if (out.xinfo.has_dropped_stats) {
@@ -294,7 +305,9 @@ pub fn decodeCompletion(info: u8, payload: []const u8) DecodeError!DecodedComple
         pos += 4;
         const bytes = @sizeOf(SharedInvalidationMessage) * n;
         if (payload.len < pos + bytes) return DecodeError.TruncatedRecord;
-        out.invals = @alignCast(std.mem.bytesAsSlice(SharedInvalidationMessage, payload[pos..][0..bytes]));
+        const msgs = try alloc.alloc(SharedInvalidationMessage, n);
+        @memcpy(std.mem.sliceAsBytes(msgs), payload[pos..][0..bytes]);
+        out.invals = msgs;
         pos += bytes;
     }
     return out;
@@ -355,7 +368,8 @@ test "minimal commit record is just xact_time, no HAS_INFO" {
     defer rec.deinit(alloc);
     try testing.expectEqual(XLOG_XACT_COMMIT, rec.info);
     try testing.expectEqual(@as(usize, 8), rec.payload.len);
-    const dec = try decodeCompletion(rec.info, rec.payload);
+    const dec = try decodeCompletion(alloc, rec.info, rec.payload);
+    defer dec.deinit(alloc);
     try testing.expectEqual(@as(TimestampTz, 123_456_789), dec.xact_time);
     try testing.expect(dec.xinfo.isEmpty());
 }
@@ -386,7 +400,8 @@ test "commit record with dbinfo, relfilelocators, invals round-trips" {
         xinfo_bits,
     );
 
-    const dec = try decodeCompletion(rec.info, rec.payload);
+    const dec = try decodeCompletion(alloc, rec.info, rec.payload);
+    defer dec.deinit(alloc);
     try testing.expectEqual(@as(TimestampTz, -42), dec.xact_time);
     try testing.expectEqual(@as(Oid, 16384), dec.db_info.?.db_id);
     try testing.expectEqual(@as(usize, 2), dec.relfilelocators.len);

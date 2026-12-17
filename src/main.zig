@@ -1,13 +1,15 @@
 // simplepg entry point.
 //
-// Mirrors PostgreSQL's src/backend/main/main.c dispatch. Default action
-// (Phase 2): start the postmaster with GUC defaults port=5432,
-// listen_addresses=localhost, unix_socket_directories=/tmp, serving
-// each backend thread through tcop/backend.zig + tcop/dispatch.zig
-// with the Phase 2 stub executor (tcop/stub_executor.zig).
+// Mirrors PostgreSQL's src/backend/main/main.c dispatch. Default action:
+// start the postmaster on an existing cluster (-D data_dir, required;
+// create one with --initdb), serving each backend thread through
+// tcop/backend.zig + tcop/dispatch.zig with the real QueryExecutor
+// (tcop/query.zig). Cluster open runs crash recovery
+// (catalog_access.openCluster); checkpointer/bgwriter/walwriter
+// threads run alongside (postmaster/checkpointer.zig).
 //
-// Options: -p PORT, -k DIR (unix socket directory, "" disables),
-// -c name=value (any GUC), --help, --version.
+// Options: -D DIR (data directory), -p PORT, -k DIR (unix socket
+// directory, "" disables), -c name=value (any GUC), --help, --version.
 // `simplepg --initdb -D <dir> [--force]` creates a new cluster
 // (catalog/bootstrap.zig) and exits.
 
@@ -16,7 +18,10 @@ const parser = @import("backend/parser/parser.zig");
 const postmaster_mod = @import("backend/postmaster/postmaster.zig");
 const backend_mod = @import("backend/tcop/backend.zig");
 const dispatch = @import("backend/tcop/dispatch.zig");
-const stub_mod = @import("backend/tcop/stub_executor.zig");
+const query_mod = @import("backend/tcop/query.zig");
+const catalog_access = @import("backend/catalog/catalog_access.zig");
+const checkpointer_mod = @import("backend/postmaster/checkpointer.zig");
+const elog = @import("backend/utils/error/elog.zig");
 const guc = @import("backend/utils/misc/guc.zig");
 const bootstrap = @import("backend/catalog/bootstrap.zig");
 const catalog = @import("backend/catalog/catalog.zig");
@@ -31,6 +36,7 @@ const usage =
     \\Usage: simplepg [OPTION]...
     \\
     \\Options:
+    \\  -D DIR         data directory of an existing cluster (required)
     \\  -p PORT        TCP port to listen on (default 5432)
     \\  -k DIR         Unix-domain socket directory (default /tmp, "" disables)
     \\  -c name=value  set a configuration parameter
@@ -46,7 +52,8 @@ const usage =
 
 const ConnState = struct {
     backend: *backend_mod.Backend,
-    stub: stub_mod.StubExecutor,
+    db: *catalog_access.Database,
+    session: query_mod.Session,
     dispatcher: dispatch.Dispatcher,
 
     fn transport(self: *ConnState) dispatch.Transport {
@@ -66,32 +73,41 @@ const ConnState = struct {
     }
 };
 
-var handler_ctx: u8 = 0;
-
-const server_handler = backend_mod.Handler{
-    .ctx = &handler_ctx,
-    .handle_message = handleMessage,
-    .on_close = onClose,
+/// Server-wide state handed to the backend Handler: the open cluster.
+const ServerState = struct {
+    cluster: *catalog_access.Cluster,
 };
 
-fn handleMessage(_: *anyopaque, backend: *backend_mod.Backend, msg_type: u8, payload: []const u8) anyerror!backend_mod.Handler.Action {
-    const state = try connState(backend);
+fn handleMessage(ctx: *anyopaque, backend: *backend_mod.Backend, msg_type: u8, payload: []const u8) anyerror!backend_mod.Handler.Action {
+    const server: *ServerState = @ptrCast(@alignCast(ctx));
+    const state = connState(server, backend) catch |err| {
+        // Database does not exist / too many clients: FATAL, as in
+        // PostgreSQL's InitPostgres.
+        if (err == error.PgError or err == error.Fatal) {
+            backend.sendCurrentError() catch {};
+            elog.flushErrorState();
+        } else {
+            backend.sendErrorFields('E', "FATAL", elog.Sqlstate.internal_error, "could not open database") catch {};
+        }
+        backend.conn.flush() catch {};
+        return .terminate;
+    };
     const done = try state.dispatcher.handleOne(msg_type, payload);
-    // Keep Backend.tx_status in sync for any ReadyForQuery the
-    // startup path might still send.
-    backend.tx_status = @intFromEnum(state.stub.status);
+    backend.tx_status = state.db.backend.statusByte();
     return if (done) .terminate else .continue_session;
 }
 
-fn connState(backend: *backend_mod.Backend) !*ConnState {
+fn connState(server: *ServerState, backend: *backend_mod.Backend) !*ConnState {
     if (backend.handler_state) |p| return @ptrCast(@alignCast(p));
     const alloc = backend.allocator;
+    const db = try catalog_access.Database.open(server.cluster, alloc, backend.database_name);
+    errdefer db.close();
     const state = try alloc.create(ConnState);
     state.backend = backend;
-    state.stub = stub_mod.StubExecutor.init(alloc, &backend.session);
-    state.stub.user_name = backend.user_name;
-    state.stub.database_name = backend.database_name;
-    state.dispatcher = dispatch.Dispatcher.init(alloc, state.transport(), state.stub.executor());
+    state.db = db;
+    state.session = query_mod.Session.init(alloc, db, &backend.session);
+    state.session.user_name = backend.user_name;
+    state.dispatcher = dispatch.Dispatcher.init(alloc, state.transport(), state.session.queryExecutor());
     backend.handler_state = state;
     return state;
 }
@@ -102,9 +118,83 @@ fn onClose(_: *anyopaque, backend: *backend_mod.Backend) void {
     const state: *ConnState = @ptrCast(@alignCast(p));
     state.dispatcher.close();
     state.dispatcher.deinit();
-    state.stub.deinit();
+    state.session.deinit();
+    state.db.close();
     backend.allocator.destroy(state);
 }
+
+// -- checkpointer hooks ----------------------------------------------------
+// flush_buffers: write all dirty buffers (bufmgr consults the WAL
+// flush hook, so the WAL rule holds). sync_files: fsync relation
+// files through smgr. fill_checkpoint: snapshot next XID/OID and the
+// oldest-xmin horizon. truncate_slru: advance CLOG truncation.
+// bgwriter_write: flush up to max_pages dirty buffers per round.
+
+const CheckpointHooks = struct {
+    cluster: *catalog_access.Cluster,
+
+    fn hooks(self: *CheckpointHooks) checkpointer_mod.Hooks {
+        return .{
+            .ctx = self,
+            .flush_buffers = flushBuffers,
+            .sync_files = syncFiles,
+            .fill_checkpoint = fillCheckpoint,
+            .truncate_slru = truncateSlru,
+            .bgwriter_write = bgwriterWrite,
+        };
+    }
+    fn cast(ctx: *anyopaque) *CheckpointHooks {
+        return @ptrCast(@alignCast(ctx));
+    }
+    fn flushBuffers(ctx: *anyopaque, redo_lsn: u64) anyerror!void {
+        const self = cast(ctx);
+        _ = redo_lsn;
+        _ = try self.cluster.pool.flushAllBuffers();
+        self.cluster.heap.redo_lsn.store(self.cluster.wal.insertPosition(), .release);
+    }
+    fn syncFiles(ctx: *anyopaque) anyerror!void {
+        const self = cast(ctx);
+        // smgr exposes no whole-cluster fsync; fsync the cluster
+        // directories (relation file data was written by
+        // flush_buffers; per-file fsync is a documented gap).
+        const dirs = [_][]const u8{ "", "/base", "/global", "/pg_wal", "/pg_xact" };
+        for (dirs) |suffix| {
+            const path = try std.fmt.allocPrint(self.cluster.alloc, "{s}{s}", .{ self.cluster.data_dir, suffix });
+            defer self.cluster.alloc.free(path);
+            self.cluster.smgr.fsyncDir(path) catch {};
+        }
+    }
+    fn fillCheckpoint(ctx: *anyopaque, ckpt: *control.CheckPoint) void {
+        const self = cast(ctx);
+        const cluster = self.cluster;
+        ckpt.full_page_writes = true;
+        ckpt.wal_level = @backingInt(control.WalLevel.minimal);
+        ckpt.next_xid = .{ .value = cluster.xid_gen.peekNextFullXid().value };
+        cluster.oid_lock.lock();
+        ckpt.next_oid = cluster.next_oid;
+        cluster.oid_lock.unlock();
+        ckpt.next_multi = 1;
+        ckpt.oldest_xid = cluster.proc_array.oldestXmin(&cluster.xid_gen);
+        ckpt.oldest_xid_db = catalog.TEMPLATE1_DB_OID;
+        ckpt.oldest_multi = 1;
+        ckpt.oldest_multi_db = catalog.TEMPLATE1_DB_OID;
+        ckpt.oldest_active_xid = ckpt.oldest_xid;
+    }
+    fn truncateSlru(ctx: *anyopaque, ckpt: *const control.CheckPoint) anyerror!void {
+        const self = cast(ctx);
+        try self.cluster.clog.truncate(ckpt.oldest_xid, ckpt.oldest_xid_db);
+    }
+    fn bgwriterWrite(ctx: *anyopaque, max_pages: u32) anyerror!u32 {
+        const self = cast(ctx);
+        var written: u32 = 0;
+        const pool = &self.cluster.pool;
+        var i: u32 = 1;
+        while (i <= pool.nbuffers and written < max_pages) : (i += 1) {
+            if (try pool.flushOneBuffer(@intCast(i))) written += 1;
+        }
+        return written;
+    }
+};
 
 // -- --initdb storage backend ----------------------------------------------
 //
@@ -271,6 +361,7 @@ pub fn main(init: std.process.Init) !void {
     // are 5432/localhost.
     shared.applyConfigValue("unix_socket_directories", "/tmp", true) catch unreachable;
 
+    var data_dir: ?[]const u8 = null;
     var arg_index: usize = 0;
     while (arg_index < argv.len) : (arg_index += 1) {
         const arg = argv[arg_index];
@@ -280,6 +371,10 @@ pub fn main(init: std.process.Init) !void {
         } else if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "-?")) {
             try stdout.writeAll(usage);
             return;
+        } else if (std.mem.eql(u8, arg, "-D")) {
+            arg_index += 1;
+            if (arg_index >= argv.len) return usageError(init, "-D requires a data directory");
+            data_dir = argv[arg_index];
         } else if (std.mem.eql(u8, arg, "-p")) {
             arg_index += 1;
             if (arg_index >= argv.len) return usageError(init, "-p requires a port number");
@@ -316,6 +411,72 @@ pub fn main(init: std.process.Init) !void {
     };
     std.debug.assert(probe == 1);
 
+    const dir = data_dir orelse {
+        var stderr_buffer: [1024]u8 = undefined;
+        var stderr_writer = std.Io.File.stderr().writer(init.io, &stderr_buffer);
+        const stderr = &stderr_writer.interface;
+        stderr.print("simplepg: no data directory specified; use -D DIR (create a cluster with: simplepg --initdb -D DIR)\n", .{}) catch {};
+        stderr.flush() catch {};
+        std.process.exit(1);
+    };
+    // PostgreSQL refuses to start on a missing/uninitialized data
+    // directory; do the same, with the initdb hint.
+    {
+        const control_path = std.fmt.allocPrint(alloc, "{s}/global/pg_control", .{dir}) catch unreachable;
+        defer alloc.free(control_path);
+        std.Io.Dir.cwd().access(init.io, control_path, .{}) catch {
+            var stderr_buffer: [1024]u8 = undefined;
+            var stderr_writer = std.Io.File.stderr().writer(init.io, &stderr_buffer);
+            const stderr = &stderr_writer.interface;
+            stderr.print("simplepg: data directory \"{s}\" does not exist or is not initialized; create a cluster with: simplepg --initdb -D {s}\n", .{ dir, dir }) catch {};
+            stderr.flush() catch {};
+            std.process.exit(1);
+        };
+    }
+    const cluster = catalog_access.openCluster(alloc, .{
+        .data_dir = dir,
+        .nbuffers = @intCast(@max(16, @divTrunc(gucInt(&shared, "shared_buffers"), 8))),
+        .max_backends = @intCast(@max(1, gucInt(&shared, "max_connections"))),
+        .synchronous_commit = gucBool(&shared, "synchronous_commit"),
+    }) catch |err| {
+        var stderr_buffer: [1024]u8 = undefined;
+        var stderr_writer = std.Io.File.stderr().writer(init.io, &stderr_buffer);
+        const stderr = &stderr_writer.interface;
+        stderr.print("simplepg: could not open cluster in \"{s}\": {s}\n", .{ dir, @errorName(err) }) catch {};
+        stderr.flush() catch {};
+        std.process.exit(1);
+    };
+    defer cluster.deinit();
+
+    var ckpt_hooks = CheckpointHooks{ .cluster = cluster };
+    const checkpointer = checkpointer_mod.Checkpointer.init(alloc, cluster.wal, ckpt_hooks.hooks(), .{
+        .data_dir = dir,
+        .checkpoint_timeout_s = @intCast(@max(30, gucInt(&shared, "checkpoint_timeout"))),
+        .bgwriter_delay_ms = @intCast(@max(10, gucInt(&shared, "bgwriter_delay"))),
+    }, cluster.control) catch |err| {
+        var stderr_buffer: [1024]u8 = undefined;
+        var stderr_writer = std.Io.File.stderr().writer(init.io, &stderr_buffer);
+        const stderr = &stderr_writer.interface;
+        stderr.print("simplepg: could not start checkpointer: {s}\n", .{@errorName(err)}) catch {};
+        stderr.flush() catch {};
+        std.process.exit(1);
+    };
+    defer checkpointer.deinit();
+    checkpointer.start() catch |err| {
+        var stderr_buffer: [1024]u8 = undefined;
+        var stderr_writer = std.Io.File.stderr().writer(init.io, &stderr_buffer);
+        const stderr = &stderr_writer.interface;
+        stderr.print("simplepg: could not start checkpointer threads: {s}\n", .{@errorName(err)}) catch {};
+        stderr.flush() catch {};
+        std.process.exit(1);
+    };
+
+    var server_state = ServerState{ .cluster = cluster };
+    const server_handler = backend_mod.Handler{
+        .ctx = &server_state,
+        .handle_message = handleMessage,
+        .on_close = onClose,
+    };
     var pm = postmaster_mod.Postmaster.initFromGuc(alloc, &shared, server_handler) catch |err| {
         var stderr_buffer: [1024]u8 = undefined;
         var stderr_writer = std.Io.File.stderr().writer(init.io, &stderr_buffer);
@@ -339,6 +500,22 @@ pub fn main(init: std.process.Init) !void {
         try stderr.flush();
     }
     pm.run(); // until SIGINT/SIGTERM
+}
+
+fn gucInt(shared: *guc.Shared, name: []const u8) i64 {
+    const def = guc.findDefinition(name) orelse return 0;
+    return switch (shared.get(def)) {
+        .int => |v| v,
+        else => 0,
+    };
+}
+fn gucBool(shared: *guc.Shared, name: []const u8) bool {
+    const def = guc.findDefinition(name) orelse return true;
+    return switch (shared.get(def)) {
+        .bool => |v| v,
+        .enumeration => |v| !std.ascii.eqlIgnoreCase(v, "off"),
+        else => true,
+    };
 }
 
 fn usageError(init: std.process.Init, message: []const u8) void {

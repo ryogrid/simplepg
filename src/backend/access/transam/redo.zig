@@ -557,7 +557,9 @@ const Recovery = struct {
             },
             // NOOP, SWITCH, PARAMETER_CHANGE, END_OF_RECOVERY: nothing
             // to apply (the reader already follows segment switches).
-            xlog.XLOG_NOOP, xlog.XLOG_SWITCH, xlog.XLOG_PARAMETER_CHANGE, xlog.XLOG_END_OF_RECOVERY => {},
+            // FPI/FPI_FOR_HINT: block images already restored by
+            // applyImages before dispatch (xlog_redo in PG).
+            xlog.XLOG_NOOP, xlog.XLOG_SWITCH, xlog.XLOG_PARAMETER_CHANGE, xlog.XLOG_END_OF_RECOVERY, xlog.XLOG_FPI, xlog.XLOG_FPI_FOR_HINT => {},
             else => return RedoError.UnsupportedRedoRecord,
         }
     }
@@ -568,8 +570,9 @@ const Recovery = struct {
         switch (rec.info & xact_record.XLOG_XACT_OPMASK) {
             xact_record.XLOG_XACT_COMMIT, xact_record.XLOG_XACT_ABORT => {
                 const committed = (rec.info & xact_record.XLOG_XACT_OPMASK) == xact_record.XLOG_XACT_COMMIT;
-                const dec = xact_record.decodeCompletion(rec.info, rec.main_data) catch
+                const dec = xact_record.decodeCompletion(self.alloc, rec.info, rec.main_data) catch
                     return RedoError.CorruptRecord;
+                defer dec.deinit(self.alloc);
                 if (xid_mod.transactionIdIsNormal(rec.xid)) {
                     try self.clog.setTreeStatus(rec.xid, dec.subxacts, if (committed) .committed else .aborted, rec.end_lsn);
                 }

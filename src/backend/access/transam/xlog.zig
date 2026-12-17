@@ -185,6 +185,8 @@ pub const XLOG_NEXTOID: u8 = 0x30;
 pub const XLOG_SWITCH: u8 = 0x40;
 pub const XLOG_PARAMETER_CHANGE: u8 = 0x60;
 pub const XLOG_FPW_CHANGE: u8 = 0x80;
+pub const XLOG_FPI: u8 = 0xA0;
+pub const XLOG_FPI_FOR_HINT: u8 = 0xB0;
 pub const XLOG_END_OF_RECOVERY: u8 = 0x90;
 
 pub const XLR_INFO_MASK: u8 = 0x0F;
@@ -729,6 +731,7 @@ pub const WalWriter = struct {
             self.page_used = XLOG_BLCKSZ;
             self.insert_pos += pad;
             try self.advancePage(0);
+            self.insert_pos = self.page_start + self.page_used;
         }
 
         const start = self.insert_pos;
@@ -761,6 +764,10 @@ pub const WalWriter = struct {
                 else
                     0;
                 try self.advancePage(rem);
+                // insert_pos is an LSN: it must skip the page header
+                // beginPage just stamped, or xl_prev/start LSNs drift
+                // behind the physical record positions.
+                self.insert_pos = self.page_start + self.page_used;
             }
             const space = XLOG_BLCKSZ - self.page_used;
             const chunk = @min(space, n - written);
@@ -1213,7 +1220,13 @@ pub fn parseRecordBody(allocator: Allocator, raw: []const u8) !ParsedBody {
     var ptr: usize = SizeOfXLogRecord;
     var main_data_len: usize = 0;
     var prev_locator: ?RelFileLocator = null;
-    while (ptr < raw.len) {
+    // Headers end where the remaining bytes are exactly the payload
+    // total accumulated so far (xlogreader.c DecodeXLogRecord): a
+    // record with no main data (e.g. XLOG_FPI from log_newpage) has
+    // no DATA_SHORT header, so the payload must not be reparsed as
+    // further block headers.
+    var payload_total: usize = 0;
+    while (ptr + payload_total < raw.len) {
         const id = raw[ptr];
         if (id == XLR_BLOCK_ID_DATA_SHORT) {
             if (ptr + 2 > raw.len) return error.CorruptRecord;
@@ -1259,6 +1272,7 @@ pub fn parseRecordBody(allocator: Allocator, raw: []const u8) !ParsedBody {
             const block = std.mem.readInt(u32, raw[ptr..][0..4], .little);
             ptr += 4;
             prev_locator = locator;
+            payload_total += info.image_len + info.data_len;
             try blocks.append(allocator, .{
                 .id = id,
                 .fork = @fromBackingInt(@intCast(fork_flags & BKPBLOCK_FORK_MASK)),

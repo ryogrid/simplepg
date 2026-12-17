@@ -1214,13 +1214,11 @@ fn insertDownlink(
             // blk1 child's left sibling.
             var builder = xlog.RecordBuilder.init(env.alloc, .btree, XLOG_BTREE_INSERT_UPPER);
             defer builder.deinit();
-            var data: std.ArrayList(u8) = .empty;
-            defer data.deinit(env.alloc);
+            // xl_btree_insert: offnum in main data, tuple as block data.
             var off_bytes: [2]u8 = undefined;
             std.mem.writeInt(u16, &off_bytes, off, .little);
-            try data.appendSlice(env.alloc, &off_bytes);
-            try data.appendSlice(env.alloc, split.separator);
-            try builder.registerBuffer(blockRef(env, desc, 0, block, page, data.items, .{}));
+            try builder.registerData(&off_bytes);
+            try builder.registerBuffer(blockRef(env, desc, 0, block, page, split.separator, .{}));
             try builder.registerBuffer(blockRef(env, desc, 1, split.left_block, null, &.{}, .{}));
             const lsn = try walInsert(env, &builder);
             setPageLsn(page, lsn);
@@ -1307,13 +1305,11 @@ pub fn btinsert(
         try insertItemAt(page, tuple, off);
         var builder = xlog.RecordBuilder.init(env.alloc, .btree, XLOG_BTREE_INSERT_LEAF);
         defer builder.deinit();
-        var data: std.ArrayList(u8) = .empty;
-        defer data.deinit(env.alloc);
+        // xl_btree_insert: offnum in main data, tuple as block data.
         var off_bytes: [2]u8 = undefined;
         std.mem.writeInt(u16, &off_bytes, off, .little);
-        try data.appendSlice(env.alloc, &off_bytes);
-        try data.appendSlice(env.alloc, tuple);
-        try builder.registerBuffer(blockRef(env, desc, 0, block, page, data.items, .{}));
+        try builder.registerData(&off_bytes);
+        try builder.registerBuffer(blockRef(env, desc, 0, block, page, tuple, .{}));
         const lsn = try walInsert(env, &builder);
         setPageLsn(page, lsn);
         env.pool.markBufferDirty(buf);
