@@ -1,0 +1,14 @@
+.{
+    .name = .simplepg,
+    .version = "19.0.0-dev",
+    .fingerprint = 0xd76e701a5a02d0a5,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{},
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "LICENSE",
+        "README.md",
+    },
+}
