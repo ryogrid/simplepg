@@ -39,24 +39,24 @@ targets. See the Open questions section of each design document.
 - [x] LICENSE (PostgreSQL License, derivative notice)
 - [x] design/ document set (00–07), agent-reviewed
 - [x] TODO.md (this file) and README.md
-- [ ] build.zig skeleton: `simplepg` executable, flex/bison generation step,
+- [x] build.zig skeleton: `simplepg` executable, flex/bison generation step,
       libc linking; builds and prints version
-- [ ] Source tree layout mirroring PostgreSQL `src/backend` (design/07 §2)
+- [x] Source tree layout mirroring PostgreSQL `src/backend` (design/07 §2)
 - [ ] Test harness skeleton: SQL regression runner with oracle-generated
       expected output (design/07 §5)
 
 ## Phase 1 — Foundations
 
-- [ ] Memory contexts on Zig arenas; per-thread current context
-- [ ] Error handling: ereport equivalent on Zig error unions + thread-local
+- [x] Memory contexts on Zig arenas; per-thread current context
+- [x] Error handling: ereport equivalent on Zig error unions + thread-local
       ErrorData; SQLSTATEs
-- [ ] Synchronization: spinlock, LWLock (futex), latch (eventfd + poll),
+- [x] Synchronization: spinlock, LWLock (futex), latch (eventfd + poll),
       condition variables
-- [ ] GUC subset: define/parse config file + command line, SHOW/SET/RESET
-- [ ] Logging (stderr, PostgreSQL-like format)
-- [ ] Datum + minimal type input/output (bool, int2/4/8, float4/8, text,
+- [x] GUC subset: define/parse config file + command line, SHOW/SET/RESET
+- [x] Logging (stderr, PostgreSQL-like format)
+- [x] Datum + minimal type input/output (bool, int2/4/8, float4/8, text,
       varchar, bpchar, timestamp, timestamptz, oid, name, "char")
-- [ ] Page primitives: PageHeaderData, line pointers, item insertion,
+- [x] Page primitives: PageHeaderData, line pointers, item insertion,
       page checksums (verify constants against oracle)
 
 ## Phase 2 — Server shell and wire protocol
