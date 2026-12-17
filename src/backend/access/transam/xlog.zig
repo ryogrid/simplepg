@@ -598,12 +598,30 @@ pub const WalWriter = struct {
         try makePath(options.wal_dir);
         // Position at the start page; the page header is (re)written by
         // beginPage when the first record lands. If start is mid-page
-        // (recovery resume), the caller must have ensured the tail is
-        // zeroed/overwrite-safe, as PostgreSQL does with its
-        // overwrite-contrecord machinery (not ported; see design/02 §8).
+        // (recovery resume), preload the existing page so the records
+        // before start survive the next whole-page write; bytes at and
+        // after start are overwritten by new records (the torn tail).
         try self.openSegment(segmentNumber(start, options.seg_size));
-        self.beginPage(self.page_start, 0, false);
+        if (start % XLOG_BLCKSZ != 0) {
+            _ = preadAll(self.seg_file.?, &self.page_buf, segmentOffset(self.page_start, options.seg_size)) catch 0;
+            const saved = self.page_buf;
+            self.beginPage(self.page_start, 0, false);
+            // Restore pre-existing record bytes after the page header.
+            const hdr_size = self.page_used;
+            @memcpy(self.page_buf[hdr_size..], saved[hdr_size..]);
+        } else {
+            self.beginPage(self.page_start, 0, false);
+        }
         self.page_used = @intCast(start % XLOG_BLCKSZ);
+        if (self.page_used == 0) {
+            // Start exactly at a page boundary: records begin after
+            // the page header beginPage just stamped.
+            self.page_used = if (segmentOffset(self.page_start, options.seg_size) == 0)
+                SizeOfXLogLongPHD
+            else
+                SizeOfXLogShortPHD;
+            self.insert_pos = self.page_start + self.page_used;
+        }
         self.flushed_pos.store(start, .release);
         return self;
     }

@@ -82,19 +82,19 @@ targets. See the Open questions section of each design document.
       full-page writes, group commit basics
 - [x] pg_control, checkpoint record (RM_XLOG_ID), checkpointer thread,
       background writer thread (minimal)
-- [ ] Crash recovery: redo from last checkpoint (heap/btree/xact/clog/
+- [x] Crash recovery: redo from last checkpoint (heap/btree/xact/clog/
       smgr/dbase/relmap resource managers as they land)
 - [x] CLOG (pg_xact) SLRU; XID assignment; commit/abort records
 - [x] Catalogs: minimal set (design/04 §7.1), bootstrap per D2,
       relcache/syscache per D4
 - [ ] CREATE DATABASE (template copy), CREATE/DROP TABLE,
       ALTER TABLE ADD PRIMARY KEY, CREATE INDEX (B-tree build, btbuild)
-- [ ] Heap access method: insert/update/delete, HOT updates, pruning
+- [x] Heap access method: insert/update/delete, HOT updates, pruning
 
 ## Phase 4 — Query processing
 
-- [ ] flex scanner subset (scan.l derived), reentrant
-- [ ] bison grammar subset (gram.y derived), pure parser, Zig node
+- [x] flex scanner subset (scan.l derived), reentrant
+- [x] bison grammar subset (gram.y derived), pure parser, Zig node
       constructors in per-query arena
 - [ ] Parse analysis: name resolution, coercion graph, operator/function
       resolution from compiled-in tables + catalogs

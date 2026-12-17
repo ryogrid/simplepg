@@ -11,7 +11,11 @@ test {
     _ = @import("backend/tcop/stub_executor.zig");
     _ = @import("backend/libpq/pqcomm.zig");
     _ = @import("backend/libpq/protocol.zig");
+    _ = @import("backend/access/heap/heapam.zig");
+    _ = @import("backend/access/nbtree/nbtree.zig");
     _ = @import("backend/access/transam/clog.zig");
+    _ = @import("backend/access/transam/redo.zig");
+    _ = @import("backend/nodes/parsenodes.zig");
     _ = @import("backend/access/transam/control.zig");
     _ = @import("backend/access/transam/xact_record.zig");
     _ = @import("backend/access/transam/xid.zig");

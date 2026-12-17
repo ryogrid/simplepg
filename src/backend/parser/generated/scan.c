@@ -1,6 +1,6 @@
-#line 2 "generated/scan.c"
+#line 2 "src/backend/parser/generated/scan.c"
 
-#line 4 "generated/scan.c"
+#line 4 "src/backend/parser/generated/scan.c"
 
 #define  YY_INT_ALIGNED short int
 
@@ -24,6 +24,18 @@
 #define yyset_lval_ALREADY_DEFINED
 #else
 #define yyset_lval yyset_lval
+#endif
+
+#ifdef yyget_lloc
+#define yyget_lloc_ALREADY_DEFINED
+#else
+#define yyget_lloc yyget_lloc
+#endif
+
+#ifdef yyset_lloc
+#define yyset_lloc_ALREADY_DEFINED
+#else
+#define yyset_lloc yyset_lloc
 #endif
 
 /* First, we deal with  platform-specific or compiler-specific issues. */
@@ -351,8 +363,8 @@ static void yynoreturn yy_fatal_error ( const char* msg , yyscan_t yyscanner );
 	yyg->yy_hold_char = *yy_cp; \
 	*yy_cp = '\0'; \
 	yyg->yy_c_buf_p = yy_cp;
-#define YY_NUM_RULES 6
-#define YY_END_OF_BUFFER 7
+#define YY_NUM_RULES 44
+#define YY_END_OF_BUFFER 45
 /* This struct is not used in this scanner,
    but its presence is necessary. */
 struct yy_trans_info
@@ -360,10 +372,20 @@ struct yy_trans_info
 	flex_int32_t yy_verify;
 	flex_int32_t yy_nxt;
 	};
-static const flex_int16_t yy_accept[18] =
+static const flex_int16_t yy_accept[109] =
     {   0,
-        0,    0,    7,    5,    1,    1,    3,    4,    5,    1,
-        3,    0,    0,    0,    0,    2,    0
+        0,    0,    0,    0,    0,    0,    0,    0,    0,    0,
+       45,   43,    1,    1,   43,   43,   43,   42,   24,   42,
+       42,   42,   11,   11,   43,   42,   42,    8,    8,    8,
+       43,   27,   26,   35,   29,   44,   20,   21,    6,    6,
+        7,    7,    1,   39,    0,   10,   18,   17,    0,    2,
+       15,    3,   15,   11,    0,    0,    0,    0,   40,   36,
+       38,   37,    8,    0,   22,   41,   27,   25,   35,   28,
+       34,   32,   30,   34,   34,   20,   19,    0,    6,    5,
+        4,    9,    0,    2,    0,   15,   14,    0,   16,   13,
+       12,    0,   23,   32,    0,   31,    0,    0,   15,   14,
+
+       13,   12,   32,    0,   31,    0,   33,    0
     } ;
 
 static const YY_CHAR yy_ec[256] =
@@ -371,62 +393,177 @@ static const YY_CHAR yy_ec[256] =
         1,    1,    1,    1,    1,    1,    1,    1,    2,    3,
         2,    2,    2,    1,    1,    1,    1,    1,    1,    1,
         1,    1,    1,    1,    1,    1,    1,    1,    1,    1,
-        1,    2,    1,    1,    1,    1,    1,    1,    1,    1,
-        1,    1,    1,    1,    1,    1,    1,    4,    4,    4,
-        4,    4,    4,    4,    4,    4,    4,    1,    5,    1,
-        1,    1,    1,    1,    1,    1,    6,    1,    7,    1,
-        1,    1,    1,    1,    1,    8,    1,    1,    1,    1,
-        1,    1,    9,   10,    1,    1,    1,    1,    1,    1,
-        1,    1,    1,    1,    1,    1,    1,    1,    6,    1,
+        1,    2,    4,    5,    1,    6,    7,    1,    8,    7,
+        7,    9,   10,    7,   11,   12,   13,   14,   15,   16,
+       16,   16,   16,   16,   16,   17,   17,   18,    7,   19,
+       20,   21,    1,    1,   22,   23,   22,   22,   24,   22,
+       25,   25,   25,   25,   25,   25,   25,   25,   26,   25,
+       25,   25,   25,   25,   25,   25,   25,   27,   25,   25,
+        7,   28,    7,    7,   29,    1,   22,   30,   22,   22,
 
-        7,    1,    1,    1,    1,    1,    1,    8,    1,    1,
-        1,    1,    1,    1,    9,   10,    1,    1,    1,    1,
-        1,    1,    1,    1,    1,    1,    1,    1,    1,    1,
-        1,    1,    1,    1,    1,    1,    1,    1,    1,    1,
-        1,    1,    1,    1,    1,    1,    1,    1,    1,    1,
-        1,    1,    1,    1,    1,    1,    1,    1,    1,    1,
-        1,    1,    1,    1,    1,    1,    1,    1,    1,    1,
-        1,    1,    1,    1,    1,    1,    1,    1,    1,    1,
-        1,    1,    1,    1,    1,    1,    1,    1,    1,    1,
-        1,    1,    1,    1,    1,    1,    1,    1,    1,    1,
+       24,   31,   25,   25,   25,   25,   25,   25,   25,   32,
+       26,   25,   25,   32,   25,   32,   33,   32,   25,   34,
+       25,   25,    1,   35,    1,    1,    1,   25,   25,   25,
+       25,   25,   25,   25,   25,   25,   25,   25,   25,   25,
+       25,   25,   25,   25,   25,   25,   25,   25,   25,   25,
+       25,   25,   25,   25,   25,   25,   25,   25,   25,   25,
+       25,   25,   25,   25,   25,   25,   25,   25,   25,   25,
+       25,   25,   25,   25,   25,   25,   25,   25,   25,   25,
+       25,   25,   25,   25,   25,   25,   25,   25,   25,   25,
+       25,   25,   25,   25,   25,   25,   25,   25,   25,   25,
 
-        1,    1,    1,    1,    1,    1,    1,    1,    1,    1,
-        1,    1,    1,    1,    1,    1,    1,    1,    1,    1,
-        1,    1,    1,    1,    1,    1,    1,    1,    1,    1,
-        1,    1,    1,    1,    1,    1,    1,    1,    1,    1,
-        1,    1,    1,    1,    1,    1,    1,    1,    1,    1,
-        1,    1,    1,    1,    1
+       25,   25,   25,   25,   25,   25,   25,   25,   25,   25,
+       25,   25,   25,   25,   25,   25,   25,   25,   25,   25,
+       25,   25,   25,   25,   25,   25,   25,   25,   25,   25,
+       25,   25,   25,   25,   25,   25,   25,   25,   25,   25,
+       25,   25,   25,   25,   25,   25,   25,   25,   25,   25,
+       25,   25,   25,   25,   25
     } ;
 
-static const YY_CHAR yy_meta[11] =
+static const YY_CHAR yy_meta[36] =
     {   0,
-        1,    2,    2,    1,    1,    1,    1,    1,    1,    1
+        1,    1,    2,    1,    1,    3,    1,    4,    5,    6,
+        6,    1,    5,    7,    7,    7,    7,    1,    1,    1,
+        1,    8,    8,    8,    9,    9,    9,   10,   11,    8,
+        8,    9,    9,    9,    1
     } ;
 
-static const flex_int16_t yy_base[19] =
+static const flex_int16_t yy_base[136] =
     {   0,
-        0,    0,   19,   20,    0,    0,   14,   20,   10,    0,
-       12,    7,    7,    7,    2,   20,   20,    9
+        0,    0,  229,  228,   28,   29,  229,  171,   35,   36,
+      176,  379,   38,   40,  155,  169,   44,  379,  379,  162,
+       37,  163,   50,   73,  153,   26,  149,    0,  160,  159,
+      131,    0,  149,    0,  138,   89,    0,  112,    0,    0,
+      100,  103,   66,  379,  102,  101,  379,   77,   80,    0,
+       84,  379,  100,    0,   56,   71,   95,    0,  379,  379,
+      379,  379,    0,   75,  379,  379,    0,  379,    0,  379,
+      379,  111,  379,    0,    0,    0,  379,   72,    0,  379,
+      379,   70,   66,    0,   85,  114,  118,  120,  125,  129,
+        0,   55,  379,  134,    0,    0,   49,  137,  145,  141,
+
+      149,    0,  379,    0,  379,    0,  379,  379,  178,  189,
+      200,  211,  222,  231,  240,  251,  262,  273,  284,  293,
+      304,  313,  324,  330,  331,  339,  344,  346,  352,  358,
+      359,  364,  366,  368,  370
     } ;
 
-static const flex_int16_t yy_def[19] =
+static const flex_int16_t yy_def[136] =
     {   0,
-       17,    1,   17,   17,   18,   18,   17,   17,   17,   18,
-       17,   17,   17,   17,   17,   17,    0,   17
+      108,    1,  109,  109,  110,  110,  111,  111,  112,  112,
+      108,  108,  108,  108,  108,  113,  114,  108,  108,  108,
+      108,  108,  108,  108,  108,  108,  108,  115,  115,  115,
+      108,  116,  108,  117,  108,  118,  119,  120,  121,  121,
+      108,  108,  108,  108,  113,  108,  108,  108,  122,  123,
+      108,  108,  108,   24,  108,  124,  108,  125,  108,  108,
+      108,  108,  115,  126,  108,  108,  116,  108,  117,  108,
+      108,  108,  108,  127,  128,  119,  108,  129,  121,  108,
+      108,  108,  122,  123,  130,  108,  108,  108,  108,  108,
+      131,  126,  108,  108,  132,  133,  129,  108,  108,  108,
+
+      108,  131,  108,  134,  108,  135,  108,    0,  108,  108,
+      108,  108,  108,  108,  108,  108,  108,  108,  108,  108,
+      108,  108,  108,  108,  108,  108,  108,  108,  108,  108,
+      108,  108,  108,  108,  108
     } ;
 
-static const flex_int16_t yy_nxt[31] =
+static const flex_int16_t yy_nxt[415] =
     {   0,
-        4,    5,    6,    7,    8,    4,    4,    4,    9,    4,
-       10,   16,   15,   14,   13,   11,   12,   11,   17,    3,
-       17,   17,   17,   17,   17,   17,   17,   17,   17,   17
+       12,   13,   14,   15,   16,   17,   18,   19,   18,   18,
+       20,   21,   22,   23,   24,   24,   24,   25,   26,   18,
+       27,   28,   29,   30,   28,   28,   29,   12,   28,   29,
+       28,   28,   28,   29,   31,   35,   35,   40,   40,   43,
+       43,   43,   43,   41,   41,   60,   61,   42,   42,   47,
+       51,   51,   51,   51,   77,   36,   36,   48,   48,   48,
+       48,   53,   93,   54,   54,   54,   54,   43,   43,   87,
+       87,   47,   55,   56,   45,   57,   58,   77,   54,   55,
+       88,   88,   93,   58,   53,   47,   54,   54,   54,   54,
+       48,   48,   48,   48,   98,   98,   56,   51,   51,   51,
+
+       51,   54,   72,   72,   72,   45,   82,   85,   90,   90,
+       90,   81,   80,   86,   86,   86,   86,   77,   73,   73,
+       73,   74,   75,   85,   94,   94,   94,   86,   86,   86,
+       86,  100,  100,   89,   89,   89,   89,   85,   89,   89,
+       89,   89,  101,  101,  101,   70,  100,  103,  103,  103,
+       99,   99,   99,   99,  100,  100,   68,  101,   99,   99,
+       99,   99,  101,  101,  101,   66,   65,   64,   62,  100,
+       59,   52,   50,   46,   44,  108,   38,  101,   32,   32,
+       32,   32,   32,   32,   32,   32,   32,   32,   32,   34,
+       34,   34,   34,   34,   34,   34,   34,   34,   34,   34,
+
+       37,   37,   37,   37,   37,   37,   37,   37,   37,   37,
+       37,   39,   39,   39,   39,   39,   39,   39,   39,   39,
+       39,   39,   45,   45,   45,   45,   45,   45,   45,   45,
+       45,   45,   45,   49,   38,   33,   33,   49,   49,   49,
+      108,   49,   63,  108,  108,  108,   63,   63,   63,  108,
+       63,   67,   67,   67,  108,   67,   67,   67,   67,   67,
+       67,   67,   69,   69,   69,  108,   69,   69,   69,   69,
+       69,  108,   69,   71,  108,   71,   71,   71,   71,   71,
+       71,   71,   71,   71,   76,   76,  108,   76,   76,   76,
+       76,   76,   76,   76,   76,   78,  108,  108,  108,  108,
+
+       78,   78,  108,   78,   79,   79,   79,   79,  108,   79,
+       79,   79,   79,   79,   79,   83,  108,  108,  108,   83,
+       83,   83,  108,   83,   84,  108,   84,   84,   84,   84,
+       84,   84,   84,   84,   84,   89,   89,   91,   91,   92,
+       92,   92,   92,   92,   92,   92,   92,   92,   92,   92,
+       95,   95,   96,   96,   97,  108,  108,  108,   97,   97,
+       97,  108,   97,   99,   99,  102,  102,  108,  108,  102,
+      104,  104,  105,  105,  106,  106,  107,  107,   11,  108,
+      108,  108,  108,  108,  108,  108,  108,  108,  108,  108,
+      108,  108,  108,  108,  108,  108,  108,  108,  108,  108,
+
+      108,  108,  108,  108,  108,  108,  108,  108,  108,  108,
+      108,  108,  108,  108
     } ;
 
-static const flex_int16_t yy_chk[31] =
+static const flex_int16_t yy_chk[415] =
     {   0,
         1,    1,    1,    1,    1,    1,    1,    1,    1,    1,
-       18,   15,   14,   13,   12,   11,    9,    7,    3,   17,
-       17,   17,   17,   17,   17,   17,   17,   17,   17,   17
+        1,    1,    1,    1,    1,    1,    1,    1,    1,    1,
+        1,    1,    1,    1,    1,    1,    1,    1,    1,    1,
+        1,    1,    1,    1,    1,    5,    6,    9,   10,   13,
+       13,   14,   14,    9,   10,   26,   26,    9,   10,   17,
+       21,   21,   21,   21,   97,    5,    6,   17,   17,   17,
+       17,   23,   92,   23,   23,   23,   23,   43,   43,   55,
+       55,   83,   23,   23,   82,   23,   23,   78,   23,   23,
+       56,   56,   64,   23,   24,   49,   24,   24,   24,   24,
+       48,   48,   48,   48,   85,   85,   24,   51,   51,   51,
+
+       51,   24,   36,   36,   36,   46,   45,   51,   57,   57,
+       57,   42,   41,   53,   53,   53,   53,   38,   36,   36,
+       36,   36,   36,   53,   72,   72,   72,   86,   86,   86,
+       86,   87,   87,   88,   88,   88,   88,   86,   89,   89,
+       89,   89,   90,   90,   90,   35,   87,   94,   94,   94,
+       98,   98,   98,   98,  100,  100,   33,   90,   99,   99,
+       99,   99,  101,  101,  101,   31,   30,   29,   27,  100,
+       25,   22,   20,   16,   15,   11,    8,  101,  109,  109,
+      109,  109,  109,  109,  109,  109,  109,  109,  109,  110,
+      110,  110,  110,  110,  110,  110,  110,  110,  110,  110,
+
+      111,  111,  111,  111,  111,  111,  111,  111,  111,  111,
+      111,  112,  112,  112,  112,  112,  112,  112,  112,  112,
+      112,  112,  113,  113,  113,  113,  113,  113,  113,  113,
+      113,  113,  113,  114,    7,    4,    3,  114,  114,  114,
+        0,  114,  115,    0,    0,    0,  115,  115,  115,    0,
+      115,  116,  116,  116,    0,  116,  116,  116,  116,  116,
+      116,  116,  117,  117,  117,    0,  117,  117,  117,  117,
+      117,    0,  117,  118,    0,  118,  118,  118,  118,  118,
+      118,  118,  118,  118,  119,  119,    0,  119,  119,  119,
+      119,  119,  119,  119,  119,  120,    0,    0,    0,    0,
+
+      120,  120,    0,  120,  121,  121,  121,  121,    0,  121,
+      121,  121,  121,  121,  121,  122,    0,    0,    0,  122,
+      122,  122,    0,  122,  123,    0,  123,  123,  123,  123,
+      123,  123,  123,  123,  123,  124,  124,  125,  125,  126,
+      126,  126,  126,  126,  126,  126,  126,  126,  126,  126,
+      127,  127,  128,  128,  129,    0,    0,    0,  129,  129,
+      129,    0,  129,  130,  130,  131,  131,    0,    0,  131,
+      132,  132,  133,  133,  134,  134,  135,  135,  108,  108,
+      108,  108,  108,  108,  108,  108,  108,  108,  108,  108,
+      108,  108,  108,  108,  108,  108,  108,  108,  108,  108,
+
+      108,  108,  108,  108,  108,  108,  108,  108,  108,  108,
+      108,  108,  108,  108
     } ;
 
 /* The intent behind this definition is that it'll catch
@@ -436,30 +573,336 @@ static const flex_int16_t yy_chk[31] =
 #define yymore() yymore_used_but_not_detected
 #define YY_MORE_ADJ 0
 #define YY_RESTORE_YY_MORE_OFFSET
-#line 1 "scan.l"
+#line 1 "src/backend/parser/scan.l"
 /*-------------------------------------------------------------------------
  *
  * scan.l
- *	  simplepg scanner: reduced port of PostgreSQL's scan.l (19.0).
+ *	  simplepg scanner: reduced port of PostgreSQL's scan.l (19.0) for
+ *	  the supported grammar (design/04 section 2.3).  Identifiers are
+ *	  downcased and truncated to 63 bytes (NAMEDATALEN-1), quoted
+ *	  identifiers preserved; string literals support '' escaping,
+ *	  E'...' backslash escapes, and dollar quoting; comments are
+ *	  -- line and nested block comments.
  *
- * Phase 0 stub: keywords/integers/semicolon only, matching gram.y.
- *
- * DEVIATION: reentrant scanner (%option reentrant), because simplepg
- * backends are threads, not processes (design/07 section 4).
+ * DEVIATION: reentrant scanner (%option reentrant, yyextra state),
+ * because simplepg backends are threads, not processes (design/07 §4).
+ * DEVIATION: B'...'/X'...' bit-string literals return SCONST.
  *
  *-------------------------------------------------------------------------
  */
-#line 14 "scan.l"
+#line 18 "src/backend/parser/scan.l"
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <ctype.h>
+#include <errno.h>
 
 #include "gram.tab.h"
-#line 459 "generated/scan.c"
+
+#define YY_USER_ACTION \
+	do { \
+		yylloc->first_line = 1; \
+		yylloc->last_line = 1; \
+		yylloc->first_column = (int) yyextra->offset + 1; \
+		yyextra->offset += yyleng; \
+		yylloc->last_column = (int) yyextra->offset; \
+	} while (0);
+
+static void
+scan_error(struct SpScanExtra *extra, int pos, const char *msg)
+{
+	if (extra->scan_err_msg == NULL)
+	{
+		extra->scan_err_pos = pos;
+		extra->scan_err_msg = msg;
+	}
+}
+
+static void
+buf_reset(struct SpScanExtra *extra)
+{
+	extra->strbuf_len = 0;
+	if (extra->strbuf != NULL)
+		extra->strbuf[0] = '\0';
+}
+
+static void
+buf_addn(struct SpScanExtra *extra, const char *s, unsigned long n)
+{
+	if (extra->strbuf_len + n + 1 > extra->strbuf_cap)
+	{
+		unsigned long cap = extra->strbuf_cap ? extra->strbuf_cap : 128;
+		while (cap < extra->strbuf_len + n + 1)
+			cap *= 2;
+		extra->strbuf = realloc(extra->strbuf, cap);
+		extra->strbuf_cap = cap;
+	}
+	memcpy(extra->strbuf + extra->strbuf_len, s, n);
+	extra->strbuf_len += n;
+	extra->strbuf[extra->strbuf_len] = '\0';
+}
+
+static void
+buf_addc(struct SpScanExtra *extra, char c)
+{
+	buf_addn(extra, &c, 1);
+}
+
+/* Finish a string literal: copy buffer into the parse arena. */
+static char *
+buf_finish(struct SpScanExtra *extra)
+{
+	return sp_arena_strdup(extra->ctx,
+						   extra->strbuf ? extra->strbuf : "",
+						   extra->strbuf_len);
+}
+
+struct Keyword {
+	const char *word;
+	int			token;
+};
+
+static const struct Keyword keywords[] = {
+	{ "add", ADD },
+	{ "all", ALL },
+	{ "alter", ALTER },
+	{ "analyse", ANALYSE },
+	{ "analyze", ANALYZE },
+	{ "and", AND },
+	{ "as", AS },
+	{ "asc", ASC },
+	{ "begin", BEGIN_P },
+	{ "between", BETWEEN },
+	{ "bigint", BIGINT },
+	{ "bigserial", BIGSERIAL },
+	{ "binary", BINARY },
+	{ "bool", BOOL },
+	{ "boolean", BOOLEAN },
+	{ "btree", BTREE },
+	{ "buffers", BUFFERS },
+	{ "by", BY },
+	{ "bytea", BYTEA },
+	{ "cascade", CASCADE },
+	{ "case", CASE },
+	{ "cast", CAST },
+	{ "char", CHAR },
+	{ "character", CHARACTER },
+	{ "check", CHECK },
+	{ "coalesce", COALESCE },
+	{ "column", COLUMN },
+	{ "commit", COMMIT },
+	{ "committed", COMMITTED },
+	{ "connection", CONNECTION },
+	{ "constraint", CONSTRAINT },
+	{ "continue", CONTINUE },
+	{ "copy", COPY },
+	{ "costs", COSTS },
+	{ "create", CREATE },
+	{ "cross", CROSS },
+	{ "csv", CSV },
+	{ "current_date", CURRENT_DATE },
+	{ "current_time", CURRENT_TIME },
+	{ "current_timestamp", CURRENT_TIMESTAMP },
+	{ "current_user", CURRENT_USER },
+	{ "database", DATABASE },
+	{ "date", DATE },
+	{ "decimal", DECIMAL },
+	{ "default", DEFAULT },
+	{ "deferrable", DEFERRABLE },
+	{ "deferred", DEFERRED },
+	{ "delete", DELETE },
+	{ "delimiter", DELIMITER },
+	{ "desc", DESC },
+	{ "discard", DISCARD },
+	{ "distinct", DISTINCT },
+	{ "double", DOUBLE },
+	{ "drop", DROP },
+	{ "else", ELSE },
+	{ "encoding", ENCODING },
+	{ "end", END },
+	{ "escape", ESCAPE },
+	{ "except", EXCEPT },
+	{ "exists", EXISTS },
+	{ "explain", EXPLAIN },
+	{ "false", FALSE_P },
+	{ "fillfactor", FILLFACTOR },
+	{ "first", FIRST },
+	{ "float", FLOAT },
+	{ "force", FORCE },
+	{ "foreign", FOREIGN },
+	{ "format", FORMAT },
+	{ "freeze", FREEZE },
+	{ "from", FROM },
+	{ "full", FULL },
+	{ "generic_plan", GENERIC_PLAN },
+	{ "group", GROUP },
+	{ "having", HAVING },
+	{ "header", HEADER },
+	{ "identity", IDENTITY },
+	{ "if", IF },
+	{ "ilike", ILIKE },
+	{ "immediate", IMMEDIATE },
+	{ "in", IN_P },
+	{ "index", INDEX },
+	{ "initially", INITIALLY },
+	{ "inner", INNER },
+	{ "insert", INSERT },
+	{ "int", INT },
+	{ "int2", INT2 },
+	{ "int4", INT4 },
+	{ "int8", INT8 },
+	{ "integer", INTEGER },
+	{ "intersect", INTERSECT },
+	{ "into", INTO },
+	{ "is", IS },
+	{ "isnull", ISNULL },
+	{ "isolation", ISOLATION },
+	{ "join", JOIN },
+	{ "json", JSON },
+	{ "jsonb", JSONB },
+	{ "key", KEY },
+	{ "last", LAST },
+	{ "left", LEFT },
+	{ "level", LEVEL },
+	{ "like", LIKE },
+	{ "limit", LIMIT },
+	{ "local", LOCAL },
+	{ "localtimestamp", LOCALTIMESTAMP },
+	{ "memory", MEMORY },
+	{ "method", METHOD },
+	{ "money", MONEY },
+	{ "name", NAME },
+	{ "not", NOT },
+	{ "notnull", NOTNULL },
+	{ "null", NULL_P },
+	{ "nullif", NULLIF },
+	{ "nulls", NULLS },
+	{ "numeric", NUMERIC },
+	{ "off", OFF },
+	{ "offset", OFFSET },
+	{ "oids", OIDS },
+	{ "on", ON },
+	{ "only", ONLY },
+	{ "or", OR },
+	{ "order", ORDER },
+	{ "outer", OUTER },
+	{ "owner", OWNER },
+	{ "plans", PLANS },
+	{ "precision", PRECISION },
+	{ "primary", PRIMARY },
+	{ "quote", QUOTE },
+	{ "read", READ },
+	{ "real", REAL },
+	{ "references", REFERENCES },
+	{ "repeatable", REPEATABLE },
+	{ "reset", RESET },
+	{ "restart", RESTART },
+	{ "restrict", RESTRICT },
+	{ "returning", RETURNING },
+	{ "right", RIGHT },
+	{ "rollback", ROLLBACK },
+	{ "select", SELECT },
+	{ "sequences", SEQUENCES },
+	{ "serial", SERIAL },
+	{ "serializable", SERIALIZABLE },
+	{ "session", SESSION },
+	{ "session_user", SESSION_USER },
+	{ "set", SET },
+	{ "settings", SETTINGS },
+	{ "show", SHOW },
+	{ "smallint", SMALLINT },
+	{ "smallserial", SMALLSERIAL },
+	{ "start", START },
+	{ "stdin", STDIN },
+	{ "stdout", STDOUT },
+	{ "summary", SUMMARY },
+	{ "table", TABLE },
+	{ "temp", TEMP },
+	{ "template", TEMPLATE },
+	{ "temporary", TEMPORARY },
+	{ "text", TEXT },
+	{ "then", THEN },
+	{ "time", TIME },
+	{ "timestamp", TIMESTAMP },
+	{ "timestamptz", TIMESTAMPTZ },
+	{ "to", TO },
+	{ "transaction", TRANSACTION },
+	{ "true", TRUE_P },
+	{ "truncate", TRUNCATE },
+	{ "type", TYPE },
+	{ "uncommitted", UNCOMMITTED },
+	{ "union", UNION },
+	{ "unique", UNIQUE },
+	{ "unknown", UNKNOWN },
+	{ "unlogged", UNLOGGED },
+	{ "update", UPDATE },
+	{ "user", USER },
+	{ "using", USING },
+	{ "uuid", UUID },
+	{ "vacuum", VACUUM },
+	{ "value", VALUE },
+	{ "values", VALUES },
+	{ "varchar", VARCHAR },
+	{ "varying", VARYING },
+	{ "verbose", VERBOSE },
+	{ "wal", WAL },
+	{ "when", WHEN },
+	{ "where", WHERE },
+	{ "with", WITH },
+	{ "without", WITHOUT },
+	{ "work", WORK },
+	{ "write", WRITE },
+	{ "zone", ZONE },
+};
+
+static int
+keyword_lookup(const char *word)
+{
+	int			lo = 0;
+	int			hi = (int) (sizeof(keywords) / sizeof(keywords[0])) - 1;
+
+	while (lo <= hi)
+	{
+		int			mid = (lo + hi) / 2;
+		int			cmp = strcmp(word, keywords[mid].word);
+
+		if (cmp == 0)
+			return keywords[mid].token;
+		else if (cmp < 0)
+			hi = mid - 1;
+		else
+			lo = mid + 1;
+	}
+	return 0;
+}
+
+/* Downcase + truncate an unquoted identifier in place (yytext). */
+static int
+process_ident(char *text, int len)
+{
+	int			i;
+	int			n = len > 63 ? 63 : len;
+
+	for (i = 0; i < n; i++)
+	{
+		unsigned char c = (unsigned char) text[i];
+
+		if (c >= 'A' && c <= 'Z')
+			text[i] = (char) (c - 'A' + 'a');
+	}
+	text[n] = '\0';
+	return n;
+}
+#line 897 "src/backend/parser/generated/scan.c"
 #define YY_NO_INPUT 1
-#line 461 "generated/scan.c"
+
+#line 900 "src/backend/parser/generated/scan.c"
 
 #define INITIAL 0
+#define XSTR 1
+#define XESTR 2
+#define XDOLQ 3
+#define XCOMMENT 4
 
 #ifndef YY_NO_UNISTD_H
 /* Special case for "unistd.h", since it is non-ANSI. We include it way
@@ -469,9 +912,7 @@ static const flex_int16_t yy_chk[31] =
 #include <unistd.h>
 #endif
 
-#ifndef YY_EXTRA_TYPE
-#define YY_EXTRA_TYPE void *
-#endif
+#define YY_EXTRA_TYPE struct SpScanExtra *
 
 /* Holds the entire state of the reentrant scanner. */
 struct yyguts_t
@@ -507,6 +948,8 @@ struct yyguts_t
 
     YYSTYPE * yylval_r;
 
+    YYLTYPE * yylloc_r;
+
     }; /* end struct yyguts_t */
 
 static int yy_init_globals ( yyscan_t yyscanner );
@@ -514,6 +957,8 @@ static int yy_init_globals ( yyscan_t yyscanner );
     /* This must go here because YYSTYPE and YYLTYPE are included
      * from bison output in section 1.*/
     #    define yylval yyg->yylval_r
+    
+    #    define yylloc yyg->yylloc_r
     
 int yylex_init (yyscan_t* scanner);
 
@@ -556,6 +1001,10 @@ YYSTYPE * yyget_lval ( yyscan_t yyscanner );
 
 void yyset_lval ( YYSTYPE * yylval_param , yyscan_t yyscanner );
 
+       YYLTYPE *yyget_lloc ( yyscan_t yyscanner );
+    
+        void yyset_lloc ( YYLTYPE * yylloc_param , yyscan_t yyscanner );
+    
 /* Macros after this point can all be overridden by user definitions in
  * section 1.
  */
@@ -670,10 +1119,10 @@ static int input ( yyscan_t yyscanner );
 #define YY_DECL_IS_OURS 1
 
 extern int yylex \
-               (YYSTYPE * yylval_param , yyscan_t yyscanner);
+               (YYSTYPE * yylval_param, YYLTYPE * yylloc_param , yyscan_t yyscanner);
 
 #define YY_DECL int yylex \
-               (YYSTYPE * yylval_param , yyscan_t yyscanner)
+               (YYSTYPE * yylval_param, YYLTYPE * yylloc_param , yyscan_t yyscanner)
 #endif /* !YY_DECL */
 
 /* Code executed at the beginning of each rule, after yytext and yyleng
@@ -702,6 +1151,8 @@ YY_DECL
 
     yylval = yylval_param;
 
+    yylloc = yylloc_param;
+
 	if ( !yyg->yy_init )
 		{
 		yyg->yy_init = 1;
@@ -729,10 +1180,10 @@ YY_DECL
 		}
 
 	{
-#line 31 "scan.l"
+#line 341 "src/backend/parser/scan.l"
 
 
-#line 736 "generated/scan.c"
+#line 1187 "src/backend/parser/generated/scan.c"
 
 	while ( /*CONSTCOND*/1 )		/* loops until end-of-file is reached */
 		{
@@ -759,13 +1210,13 @@ yy_match:
 			while ( yy_chk[yy_base[yy_current_state] + yy_c] != yy_current_state )
 				{
 				yy_current_state = (int) yy_def[yy_current_state];
-				if ( yy_current_state >= 18 )
+				if ( yy_current_state >= 109 )
 					yy_c = yy_meta[yy_c];
 				}
 			yy_current_state = yy_nxt[yy_base[yy_current_state] + yy_c];
 			++yy_cp;
 			}
-		while ( yy_base[yy_current_state] != 20 );
+		while ( yy_base[yy_current_state] != 379 );
 
 yy_find_action:
 		yy_act = yy_accept[yy_current_state];
@@ -792,38 +1243,448 @@ do_action:	/* This label is used only to access EOF actions. */
 case 1:
 /* rule 1 can match eol */
 YY_RULE_SETUP
-#line 33 "scan.l"
+#line 343 "src/backend/parser/scan.l"
 { /* skip whitespace */ }
 	YY_BREAK
 case 2:
 YY_RULE_SETUP
-#line 35 "scan.l"
-{ return SELECT; }
+#line 345 "src/backend/parser/scan.l"
+{ /* line comment */ }
 	YY_BREAK
 case 3:
 YY_RULE_SETUP
-#line 37 "scan.l"
+#line 347 "src/backend/parser/scan.l"
 {
-						yylval->ival = strtol(yytext, NULL, 10);
-						return INTEGER;
+						yyextra->comment_depth = 1;
+						BEGIN(XCOMMENT);
 					}
 	YY_BREAK
+
 case 4:
 YY_RULE_SETUP
-#line 42 "scan.l"
-{ return ';'; }
+#line 352 "src/backend/parser/scan.l"
+{ yyextra->comment_depth++; }
 	YY_BREAK
 case 5:
 YY_RULE_SETUP
-#line 44 "scan.l"
-{ return yytext[0]; }
+#line 353 "src/backend/parser/scan.l"
+{
+						if (--yyextra->comment_depth == 0)
+							BEGIN(INITIAL);
+					}
 	YY_BREAK
 case 6:
+/* rule 6 can match eol */
 YY_RULE_SETUP
-#line 46 "scan.l"
+#line 357 "src/backend/parser/scan.l"
+{ /* skip */ }
+	YY_BREAK
+case 7:
+YY_RULE_SETUP
+#line 358 "src/backend/parser/scan.l"
+{ /* skip */ }
+	YY_BREAK
+case YY_STATE_EOF(XCOMMENT):
+#line 359 "src/backend/parser/scan.l"
+{
+						scan_error(yyextra, yylloc->first_column,
+								   "unterminated /* comment");
+						BEGIN(INITIAL);
+						return 0;
+					}
+	YY_BREAK
+
+case 8:
+YY_RULE_SETUP
+#line 367 "src/backend/parser/scan.l"
+{
+						int		n = process_ident(yytext, yyleng);
+						int		tok = keyword_lookup(yytext);
+
+						if (tok != 0)
+							return tok;
+						yylval->str = sp_arena_strdup(yyextra->ctx,
+													  yytext, n);
+						return IDENT;
+					}
+	YY_BREAK
+case 9:
+/* rule 9 can match eol */
+YY_RULE_SETUP
+#line 378 "src/backend/parser/scan.l"
+{
+						/* quoted identifier */
+						buf_reset(yyextra);
+						{
+							int i;
+							for (i = 1; i < yyleng - 1; i++)
+							{
+								if (yytext[i] == '"' &&
+									yytext[i + 1] == '"')
+									i++;
+								buf_addc(yyextra, yytext[i]);
+							}
+						}
+						if (yyextra->strbuf_len > 63)
+						{
+							yyextra->strbuf_len = 63;
+							yyextra->strbuf[63] = '\0';
+						}
+						yylval->str = buf_finish(yyextra);
+						return IDENT;
+					}
+	YY_BREAK
+case 10:
+YY_RULE_SETUP
+#line 400 "src/backend/parser/scan.l"
+{
+						scan_error(yyextra, yylloc->first_column,
+								   "zero-length delimited identifier");
+						yylval->str = sp_arena_strdup(yyextra->ctx, "", 0);
+						return IDENT;
+					}
+	YY_BREAK
+case 11:
+YY_RULE_SETUP
+#line 407 "src/backend/parser/scan.l"
+{
+						char	buf[64];
+						int		i, j = 0;
+						char   *end;
+						long long v;
+
+						for (i = 0; i < yyleng && j < 63; i++)
+							if (yytext[i] != '_')
+								buf[j++] = yytext[i];
+						buf[j] = '\0';
+						errno = 0;
+						v = strtoll(buf, &end, 10);
+						if (errno == ERANGE)
+						{
+							/* too large for int8: float literal,
+							 * as in PostgreSQL */
+							yylval->str = sp_arena_strdup(yyextra->ctx,
+														  buf, j);
+							return FCONST;
+						}
+						yylval->ival = v;
+						return ICONST;
+					}
+	YY_BREAK
+case 12:
+YY_RULE_SETUP
+#line 431 "src/backend/parser/scan.l"
+{
+						char	buf[64];
+						int		i, j = 0;
+
+						for (i = 0; i < yyleng && j < 63; i++)
+							if (yytext[i] != '_')
+								buf[j++] = yytext[i];
+						buf[j] = '\0';
+						yylval->ival = strtoll(buf, NULL, 16);
+						return ICONST;
+					}
+	YY_BREAK
+case 13:
+YY_RULE_SETUP
+#line 443 "src/backend/parser/scan.l"
+{
+						yylval->ival = strtoll(yytext + 2, NULL, 8);
+						return ICONST;
+					}
+	YY_BREAK
+case 14:
+YY_RULE_SETUP
+#line 448 "src/backend/parser/scan.l"
+{
+						yylval->ival = strtoll(yytext + 2, NULL, 2);
+						return ICONST;
+					}
+	YY_BREAK
+case 15:
+YY_RULE_SETUP
+#line 453 "src/backend/parser/scan.l"
+{
+						yylval->str = sp_arena_strdup(yyextra->ctx,
+													  yytext, yyleng);
+						return FCONST;
+					}
+	YY_BREAK
+case 16:
+YY_RULE_SETUP
+#line 459 "src/backend/parser/scan.l"
+{
+						yylval->str = sp_arena_strdup(yyextra->ctx,
+													  yytext, yyleng);
+						return FCONST;
+					}
+	YY_BREAK
+case 17:
+YY_RULE_SETUP
+#line 465 "src/backend/parser/scan.l"
+{
+						yylval->ival = strtoll(yytext + 1, NULL, 10);
+						return PARAM;
+					}
+	YY_BREAK
+case 18:
+YY_RULE_SETUP
+#line 470 "src/backend/parser/scan.l"
+{
+						yyextra->dollar_tag = malloc(yyleng + 1);
+						memcpy(yyextra->dollar_tag, yytext, yyleng + 1);
+						yyextra->token_start = yylloc->first_column;
+						buf_reset(yyextra);
+						BEGIN(XDOLQ);
+					}
+	YY_BREAK
+
+case 19:
+YY_RULE_SETUP
+#line 479 "src/backend/parser/scan.l"
+{
+						if (strcmp(yytext, yyextra->dollar_tag) == 0)
+						{
+							free(yyextra->dollar_tag);
+							yyextra->dollar_tag = NULL;
+							BEGIN(INITIAL);
+							yylloc->first_column =
+								yyextra->token_start;
+							yylval->str = buf_finish(yyextra);
+							return SCONST;
+						}
+						buf_addn(yyextra, yytext, yyleng);
+					}
+	YY_BREAK
+case 20:
+/* rule 20 can match eol */
+YY_RULE_SETUP
+#line 492 "src/backend/parser/scan.l"
+{ buf_addn(yyextra, yytext, yyleng); }
+	YY_BREAK
+case 21:
+YY_RULE_SETUP
+#line 493 "src/backend/parser/scan.l"
+{ buf_addc(yyextra, '$'); }
+	YY_BREAK
+case YY_STATE_EOF(XDOLQ):
+#line 494 "src/backend/parser/scan.l"
+{
+						scan_error(yyextra, yyextra->token_start,
+								   "unterminated dollar-quoted string");
+						BEGIN(INITIAL);
+						yylval->str = buf_finish(yyextra);
+						return SCONST;
+					}
+	YY_BREAK
+
+case 22:
+YY_RULE_SETUP
+#line 503 "src/backend/parser/scan.l"
+{
+						yyextra->token_start = yylloc->first_column;
+						buf_reset(yyextra);
+						BEGIN(XESTR);
+					}
+	YY_BREAK
+case 23:
+/* rule 23 can match eol */
+YY_RULE_SETUP
+#line 509 "src/backend/parser/scan.l"
+{
+						/* bit-string literal: SCONST (deviation) */
+						yylval->str = sp_arena_strdup(yyextra->ctx,
+													  yytext + 2,
+													  yyleng - 3);
+						return SCONST;
+					}
+	YY_BREAK
+case 24:
+YY_RULE_SETUP
+#line 517 "src/backend/parser/scan.l"
+{
+						yyextra->token_start = yylloc->first_column;
+						buf_reset(yyextra);
+						BEGIN(XSTR);
+					}
+	YY_BREAK
+
+case 25:
+YY_RULE_SETUP
+#line 524 "src/backend/parser/scan.l"
+{ buf_addc(yyextra, '\''); }
+	YY_BREAK
+case 26:
+YY_RULE_SETUP
+#line 525 "src/backend/parser/scan.l"
+{
+						BEGIN(INITIAL);
+						yylloc->first_column = yyextra->token_start;
+						yylval->str = buf_finish(yyextra);
+						return SCONST;
+					}
+	YY_BREAK
+case 27:
+/* rule 27 can match eol */
+YY_RULE_SETUP
+#line 531 "src/backend/parser/scan.l"
+{ buf_addn(yyextra, yytext, yyleng); }
+	YY_BREAK
+case YY_STATE_EOF(XSTR):
+#line 532 "src/backend/parser/scan.l"
+{
+						scan_error(yyextra, yyextra->token_start,
+								   "unterminated quoted string");
+						BEGIN(INITIAL);
+						yylval->str = buf_finish(yyextra);
+						return SCONST;
+					}
+	YY_BREAK
+
+
+case 28:
+YY_RULE_SETUP
+#line 542 "src/backend/parser/scan.l"
+{ buf_addc(yyextra, '\''); }
+	YY_BREAK
+case 29:
+YY_RULE_SETUP
+#line 543 "src/backend/parser/scan.l"
+{
+						BEGIN(INITIAL);
+						yylloc->first_column = yyextra->token_start;
+						yylval->str = buf_finish(yyextra);
+						return SCONST;
+					}
+	YY_BREAK
+case 30:
+YY_RULE_SETUP
+#line 549 "src/backend/parser/scan.l"
+{
+						char c = yytext[1];
+						buf_addc(yyextra,
+								 c == 'b' ? '\b' : c == 't' ? '\t' :
+								 c == 'n' ? '\n' : c == 'f' ? '\f' :
+								 c == 'r' ? '\r' : '\v');
+					}
+	YY_BREAK
+case 31:
+YY_RULE_SETUP
+#line 556 "src/backend/parser/scan.l"
+{
+						buf_addc(yyextra,
+								 (char) strtol(yytext + 2, NULL, 16));
+					}
+	YY_BREAK
+case 32:
+YY_RULE_SETUP
+#line 560 "src/backend/parser/scan.l"
+{
+						buf_addc(yyextra,
+								 (char) strtol(yytext + 1, NULL, 8));
+					}
+	YY_BREAK
+case 33:
+YY_RULE_SETUP
+#line 564 "src/backend/parser/scan.l"
+{
+						/* encode as UTF-8 */
+						long cp = strtol(yytext + 2, NULL, 16);
+						if (cp < 0x80)
+							buf_addc(yyextra, (char) cp);
+						else if (cp < 0x800)
+						{
+							buf_addc(yyextra, (char) (0xC0 | (cp >> 6)));
+							buf_addc(yyextra,
+									 (char) (0x80 | (cp & 0x3F)));
+						}
+						else
+						{
+							buf_addc(yyextra, (char) (0xE0 | (cp >> 12)));
+							buf_addc(yyextra,
+									 (char) (0x80 | ((cp >> 6) & 0x3F)));
+							buf_addc(yyextra,
+									 (char) (0x80 | (cp & 0x3F)));
+						}
+					}
+	YY_BREAK
+case 34:
+YY_RULE_SETUP
+#line 584 "src/backend/parser/scan.l"
+{ buf_addc(yyextra, yytext[1]); }
+	YY_BREAK
+case 35:
+/* rule 35 can match eol */
+YY_RULE_SETUP
+#line 585 "src/backend/parser/scan.l"
+{ buf_addn(yyextra, yytext, yyleng); }
+	YY_BREAK
+case YY_STATE_EOF(XESTR):
+#line 586 "src/backend/parser/scan.l"
+{
+						scan_error(yyextra, yyextra->token_start,
+								   "unterminated quoted string");
+						BEGIN(INITIAL);
+						yylval->str = buf_finish(yyextra);
+						return SCONST;
+					}
+	YY_BREAK
+
+case 36:
+YY_RULE_SETUP
+#line 595 "src/backend/parser/scan.l"
+{ return LESS_EQUALS; }
+	YY_BREAK
+case 37:
+YY_RULE_SETUP
+#line 596 "src/backend/parser/scan.l"
+{ return GREATER_EQUALS; }
+	YY_BREAK
+case 38:
+YY_RULE_SETUP
+#line 597 "src/backend/parser/scan.l"
+{ return NOT_EQUALS; }
+	YY_BREAK
+case 39:
+YY_RULE_SETUP
+#line 598 "src/backend/parser/scan.l"
+{ return NOT_EQUALS; }
+	YY_BREAK
+case 40:
+YY_RULE_SETUP
+#line 599 "src/backend/parser/scan.l"
+{ return TYPECAST; }
+	YY_BREAK
+case 41:
+YY_RULE_SETUP
+#line 600 "src/backend/parser/scan.l"
+{
+						yylval->str = sp_arena_strdup(yyextra->ctx,
+													  "||", 2);
+						return Op;
+					}
+	YY_BREAK
+case 42:
+YY_RULE_SETUP
+#line 606 "src/backend/parser/scan.l"
+{ return yytext[0]; }
+	YY_BREAK
+case 43:
+YY_RULE_SETUP
+#line 608 "src/backend/parser/scan.l"
+{
+						scan_error(yyextra, yylloc->first_column,
+								   "invalid character");
+						return yytext[0];
+					}
+	YY_BREAK
+case 44:
+YY_RULE_SETUP
+#line 614 "src/backend/parser/scan.l"
 ECHO;
 	YY_BREAK
-#line 827 "generated/scan.c"
+#line 1688 "src/backend/parser/generated/scan.c"
 case YY_STATE_EOF(INITIAL):
 	yyterminate();
 
@@ -1122,7 +1983,7 @@ static int yy_get_next_buffer (yyscan_t yyscanner)
 		while ( yy_chk[yy_base[yy_current_state] + yy_c] != yy_current_state )
 			{
 			yy_current_state = (int) yy_def[yy_current_state];
-			if ( yy_current_state >= 18 )
+			if ( yy_current_state >= 109 )
 				yy_c = yy_meta[yy_c];
 			}
 		yy_current_state = yy_nxt[yy_base[yy_current_state] + yy_c];
@@ -1151,11 +2012,11 @@ static int yy_get_next_buffer (yyscan_t yyscanner)
 	while ( yy_chk[yy_base[yy_current_state] + yy_c] != yy_current_state )
 		{
 		yy_current_state = (int) yy_def[yy_current_state];
-		if ( yy_current_state >= 18 )
+		if ( yy_current_state >= 109 )
 			yy_c = yy_meta[yy_c];
 		}
 	yy_current_state = yy_nxt[yy_base[yy_current_state] + yy_c];
-	yy_is_jam = (yy_current_state == 17);
+	yy_is_jam = (yy_current_state == 108);
 
 	(void)yyg;
 	return yy_is_jam ? 0 : yy_current_state;
@@ -1785,6 +2646,18 @@ void yyset_lval (YYSTYPE *  yylval_param , yyscan_t yyscanner)
     yylval = yylval_param;
 }
 
+YYLTYPE *yyget_lloc  (yyscan_t yyscanner)
+{
+    struct yyguts_t * yyg = (struct yyguts_t*)yyscanner;
+    return yylloc;
+}
+    
+void yyset_lloc (YYLTYPE *  yylloc_param , yyscan_t yyscanner)
+{
+    struct yyguts_t * yyg = (struct yyguts_t*)yyscanner;
+    yylloc = yylloc_param;
+}
+    
 /* User-visible API */
 
 /* yylex_init is special because it creates the scanner itself, so it is
@@ -1966,6 +2839,6 @@ void yyfree (void * ptr , yyscan_t yyscanner)
 
 #define YYTABLES_NAME "yytables"
 
-#line 46 "scan.l"
+#line 614 "src/backend/parser/scan.l"
 
 

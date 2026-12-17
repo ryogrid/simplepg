@@ -444,28 +444,35 @@ pub const ConditionVariable = struct {
     }
 
     /// ConditionVariableSignal: wake the longest-waiting waiter, if any.
+    /// The signal store + futex wake happen under queue_lock: waiter
+    /// nodes live on the waiting thread's stack, and once signaled the
+    /// waiter may immediately reuse or destroy its SleepState (e.g.
+    /// re-prepare in a retry loop), so the signaller must finish
+    /// touching the node before any path that could recycle it can
+    /// proceed. Re-prepare/cancel both take queue_lock, which orders
+    /// them after the wake.
     pub fn signal(self: *ConditionVariable) void {
         self.queue_lock.lock();
-        const head = self.queue_head;
-        if (head) |h| {
-            self.queue_head = h.next;
-            if (self.queue_head == null) self.queue_tail = null;
-            h.next = null;
-        }
-        self.queue_lock.unlock();
-        if (head) |h| {
-            h.signaled.store(1, .release);
-            futexWake(&h.signaled, 1);
-        }
+        defer self.queue_lock.unlock();
+        const head = self.queue_head orelse return;
+        self.queue_head = head.next;
+        if (self.queue_head == null) self.queue_tail = null;
+        head.next = null;
+        head.signaled.store(1, .release);
+        futexWake(&head.signaled, 1);
     }
 
-    /// ConditionVariableBroadcast: wake all current waiters.
+    /// ConditionVariableBroadcast: wake all current waiters. The whole
+    /// walk runs under queue_lock for the same reason as signal():
+    /// unlocking before walking lets woken waiters overwrite their
+    /// stack node's `next` (re-prepare) or return and invalidate the
+    /// node while the broadcaster is still traversing the chain.
     pub fn broadcast(self: *ConditionVariable) void {
         self.queue_lock.lock();
+        defer self.queue_lock.unlock();
         var cur = self.queue_head;
         self.queue_head = null;
         self.queue_tail = null;
-        self.queue_lock.unlock();
         while (cur) |node| {
             const next = node.next;
             node.next = null;

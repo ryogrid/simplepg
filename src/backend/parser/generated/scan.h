@@ -2,9 +2,9 @@
 #define yyHEADER_H 1
 #define yyIN_HEADER 1
 
-#line 6 "generated/scan.h"
+#line 6 "src/backend/parser/generated/scan.h"
 
-#line 8 "generated/scan.h"
+#line 8 "src/backend/parser/generated/scan.h"
 
 #define  YY_INT_ALIGNED short int
 
@@ -28,6 +28,18 @@
 #define yyset_lval_ALREADY_DEFINED
 #else
 #define yyset_lval yyset_lval
+#endif
+
+#ifdef yyget_lloc
+#define yyget_lloc_ALREADY_DEFINED
+#else
+#define yyget_lloc yyget_lloc
+#endif
+
+#ifdef yyset_lloc
+#define yyset_lloc_ALREADY_DEFINED
+#else
+#define yyset_lloc yyset_lloc
 #endif
 
 /* First, we deal with  platform-specific or compiler-specific issues. */
@@ -235,6 +247,10 @@ void yyfree ( void * , yyscan_t yyscanner );
 
 #ifdef YY_HEADER_EXPORT_START_CONDITIONS
 #define INITIAL 0
+#define XSTR 1
+#define XESTR 2
+#define XDOLQ 3
+#define XCOMMENT 4
 
 #endif
 
@@ -246,9 +262,7 @@ void yyfree ( void * , yyscan_t yyscanner );
 #include <unistd.h>
 #endif
 
-#ifndef YY_EXTRA_TYPE
-#define YY_EXTRA_TYPE void *
-#endif
+#define YY_EXTRA_TYPE struct SpScanExtra *
 
 int yylex_init (yyscan_t* scanner);
 
@@ -291,6 +305,10 @@ YYSTYPE * yyget_lval ( yyscan_t yyscanner );
 
 void yyset_lval ( YYSTYPE * yylval_param , yyscan_t yyscanner );
 
+       YYLTYPE *yyget_lloc ( yyscan_t yyscanner );
+    
+        void yyset_lloc ( YYLTYPE * yylloc_param , yyscan_t yyscanner );
+    
 /* Macros after this point can all be overridden by user definitions in
  * section 1.
  */
@@ -337,10 +355,10 @@ static int yy_flex_strlen ( const char * , yyscan_t yyscanner);
 #define YY_DECL_IS_OURS 1
 
 extern int yylex \
-               (YYSTYPE * yylval_param , yyscan_t yyscanner);
+               (YYSTYPE * yylval_param, YYLTYPE * yylloc_param , yyscan_t yyscanner);
 
 #define YY_DECL int yylex \
-               (YYSTYPE * yylval_param , yyscan_t yyscanner)
+               (YYSTYPE * yylval_param, YYLTYPE * yylloc_param , yyscan_t yyscanner)
 #endif /* !YY_DECL */
 
 /* yy_get_previous_state - get the state just before the EOB char was reached */
@@ -502,9 +520,9 @@ extern int yylex \
 #undef yyTABLES_NAME
 #endif
 
-#line 46 "scan.l"
+#line 614 "src/backend/parser/scan.l"
 
 
-#line 509 "generated/scan.h"
+#line 527 "src/backend/parser/generated/scan.h"
 #undef yyIN_HEADER
 #endif /* yyHEADER_H */
