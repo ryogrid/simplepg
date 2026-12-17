@@ -1,0 +1,122 @@
+# simplepg — TODO and progress ledger
+
+Progress is managed in this file. Check off tasks as they land; record the
+commit hash next to completed tasks. Commit and push every 1 task, or every
+2–3 small tasks. Design documents live in `design/`; read the relevant one
+before starting a phase. The PostgreSQL 19.0 oracle is the `postgres/`
+submodule — verify every format constant against it before coding it.
+
+## Open decisions (owner)
+
+Blocking (decided 2026-12-18: all recommendations adopted):
+
+- [x] D1. DDL subset: CREATE/DROP TABLE, ALTER TABLE ADD PRIMARY KEY,
+      VACUUM/ANALYZE acceptance, COMMIT/END — assumed required by
+      `pgbench -i` (design/00 §4, design/04 Q1). Before Phase 3.
+- [x] D2. Bootstrap: own initdb (recommended, design/04 Option A) vs
+      starting on a stock PostgreSQL 19.0 initdb cluster. Before Phase 3.
+- [x] D3. Datum representation: tagged union (design/06 Option B) vs
+      faithful 8-byte word (Option A). Before Phase 4.
+- [x] D4. Catalog cache: per-backend cache + invalidation queue
+      (design/01, 03) vs shared cache (design/04 §7.4). Before Phase 3.
+- [x] D5. Type set confirmation: float4/float8 and timestamp/timestamptz
+      in v1 (pgbench forces timestamp + bpchar); numeric deferred, so
+      `1.5` is float8 unlike PostgreSQL. Before Phase 3.
+- [x] D6. VACUUM scope: pruning + minimal vacuum + autovacuum-lite
+      (design/03 §4); ANALYZE real statistics vs no-op. Before Phase 5.
+- [x] D7. Authentication trust-only; `server_version` reported as 19.0
+      (affects pgbench COPY FREEZE and psql catalog queries). Before Phase 2.
+
+Deferrable: TOAST absence (~8 KB row cap), psql meta-command fidelity,
+grammar reduction strategy, page checksums default, WAL insert-lock
+partitioning, multixact avoidance (no FOR SHARE/FK), savepoints,
+ON CONFLICT, COPY formats, config file format, build mode, performance
+targets. See the Open questions section of each design document.
+
+## Phase 0 — Repository and skeleton
+
+- [x] Register `postgres/` (REL_19_0) as a git submodule
+- [x] LICENSE (PostgreSQL License, derivative notice)
+- [x] design/ document set (00–07), agent-reviewed
+- [x] TODO.md (this file) and README.md
+- [ ] build.zig skeleton: `simplepg` executable, flex/bison generation step,
+      libc linking; builds and prints version
+- [ ] Source tree layout mirroring PostgreSQL `src/backend` (design/07 §2)
+- [ ] Test harness skeleton: SQL regression runner with oracle-generated
+      expected output (design/07 §5)
+
+## Phase 1 — Foundations
+
+- [ ] Memory contexts on Zig arenas; per-thread current context
+- [ ] Error handling: ereport equivalent on Zig error unions + thread-local
+      ErrorData; SQLSTATEs
+- [ ] Synchronization: spinlock, LWLock (futex), latch (eventfd + poll),
+      condition variables
+- [ ] GUC subset: define/parse config file + command line, SHOW/SET/RESET
+- [ ] Logging (stderr, PostgreSQL-like format)
+- [ ] Datum + minimal type input/output (bool, int2/4/8, float4/8, text,
+      varchar, bpchar, timestamp, timestamptz, oid, name, "char")
+- [ ] Page primitives: PageHeaderData, line pointers, item insertion,
+      page checksums (verify constants against oracle)
+
+## Phase 2 — Server shell and wire protocol
+
+- [ ] postmaster: listener (TCP + Unix socket), thread-per-backend spawn,
+      synthetic BackendKeyData, cancel-request handling
+- [ ] Startup packet, protocol 3.0/3.2 negotiation
+      (NegotiateProtocolVersion), trust authentication, ParameterStatus
+- [ ] Simple query protocol loop with stub executor (SELECT 1 path)
+- [ ] Extended query protocol: Parse/Bind/Describe/Execute/Sync/Flush/Close
+- [ ] ErrorResponse / NoticeResponse / CommandComplete / ReadyForQuery
+- [ ] psql connects and runs trivial queries
+
+## Phase 3 — Storage, catalogs, DDL
+
+- [ ] Storage manager (md equivalent): relation files, forks, segments,
+      fsync policy, pending deletes
+- [ ] Buffer manager: shared buffers, BufferDesc state word (PG19 layout),
+      clock sweep, pin/unpin discipline
+- [ ] WAL: segment files, XLogRecord framing, CRC-32C, insert + flush,
+      full-page writes, group commit basics
+- [ ] pg_control, checkpoint record (RM_XLOG_ID), checkpointer thread,
+      background writer thread (minimal)
+- [ ] Crash recovery: redo from last checkpoint (heap/btree/xact/clog/
+      smgr/dbase/relmap resource managers as they land)
+- [ ] CLOG (pg_xact) SLRU; XID assignment; commit/abort records
+- [ ] Catalogs: minimal set (design/04 §7.1), bootstrap per D2,
+      relcache/syscache per D4
+- [ ] CREATE DATABASE (template copy), CREATE/DROP TABLE,
+      ALTER TABLE ADD PRIMARY KEY, CREATE INDEX (B-tree build, btbuild)
+- [ ] Heap access method: insert/update/delete, HOT updates, pruning
+
+## Phase 4 — Query processing
+
+- [ ] flex scanner subset (scan.l derived), reentrant
+- [ ] bison grammar subset (gram.y derived), pure parser, Zig node
+      constructors in per-query arena
+- [ ] Parse analysis: name resolution, coercion graph, operator/function
+      resolution from compiled-in tables + catalogs
+- [ ] Planner Phase 1: seq scan, index scan, nestloop/hash/merge join,
+      sort, aggregate, limit, unique, ModifyTable; PG cost constants
+- [ ] Executor: node types for Phase 1 plans, interpreted expressions,
+      EvalPlanQual for READ COMMITTED contention
+- [ ] Transactions: BEGIN/COMMIT/ROLLBACK, statement snapshots,
+      HeapTupleSatisfiesMVCC, row locks, deadlock detection
+- [ ] COPY IN/OUT incl. FREEZE option acceptance; TRUNCATE (pgbench -i)
+- [ ] B-tree search/insert/delete/split (dedup read side; write-side
+      dedup deferrable), unique enforcement
+
+## Phase 5 — Vacuum and robustness
+
+- [ ] Minimal VACUUM (two-pass) + ANALYZE per D6; autovacuum-lite thread
+- [ ] FSM/VM forks; visibility map maintenance
+- [ ] kill -9 recovery test; page/WAL byte-compatibility checks vs oracle
+- [ ] Regression suite grown to cover supported statement surface
+
+## Phase 6 — Acceptance
+
+- [ ] `pgbench -i` completes (drop/create/COPY FREEZE/vacuum/PK steps)
+- [ ] `pgbench` default TPC-B-like run completes, simple + extended +
+      prepared protocols
+- [ ] psql session: DDL, DML, COPY, transactions, error cases
+- [ ] README: build/run instructions, scope statement
