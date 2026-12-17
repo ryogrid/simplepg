@@ -81,7 +81,21 @@ pub fn build(b: *std.Build) void {
     const run_step = b.step("run", "Run simplepg");
     run_step.dependOn(&run_cmd.step);
 
-    const unit_tests = b.addTest(.{ .root_module = root_module });
+    // Test root imports every module (src/all_tests.zig) so the test
+    // step covers the whole tree, not just main.zig's imports. It
+    // needs the same parser C sources (parser.zig externs).
+    const test_module = b.createModule(.{
+        .root_source_file = b.path("src/all_tests.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    test_module.addIncludePath(gram_dir);
+    test_module.addIncludePath(scan_dir);
+    test_module.addCSourceFile(.{ .file = gram_c, .flags = c_flags });
+    test_module.addCSourceFile(.{ .file = scan_c, .flags = c_flags });
+
+    const unit_tests = b.addTest(.{ .root_module = test_module });
     const run_unit_tests = b.addRunArtifact(unit_tests);
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&run_unit_tests.step);

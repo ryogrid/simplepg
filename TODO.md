@@ -61,14 +61,16 @@ targets. See the Open questions section of each design document.
 
 ## Phase 2 — Server shell and wire protocol
 
-- [ ] postmaster: listener (TCP + Unix socket), thread-per-backend spawn,
+- [x] postmaster: listener (TCP + Unix socket), thread-per-backend spawn,
       synthetic BackendKeyData, cancel-request handling
-- [ ] Startup packet, protocol 3.0/3.2 negotiation
+- [x] Startup packet, protocol 3.0/3.2 negotiation
       (NegotiateProtocolVersion), trust authentication, ParameterStatus
-- [ ] Simple query protocol loop with stub executor (SELECT 1 path)
-- [ ] Extended query protocol: Parse/Bind/Describe/Execute/Sync/Flush/Close
-- [ ] ErrorResponse / NoticeResponse / CommandComplete / ReadyForQuery
-- [ ] psql connects and runs trivial queries
+- [x] Simple query protocol loop with stub executor (SELECT 1 path)
+- [x] Extended query protocol: Parse/Bind/Describe/Execute/Sync/Flush/Close
+- [x] ErrorResponse / NoticeResponse / CommandComplete / ReadyForQuery
+- [ ] psql connects and runs trivial queries (psql unavailable in VM;
+      verified with a Python wire-protocol client instead — SELECT 1,
+      BEGIN/SHOW/SET, extended Parse/Bind/Describe/Execute, 25P02 flow)
 
 ## Phase 3 — Storage, catalogs, DDL
 

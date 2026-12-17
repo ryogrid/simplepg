@@ -226,6 +226,10 @@ pub const LWLock = struct {
         }
         self.queue_tail = &waiter;
         _ = self.state.fetchOr(waiters_bit, .monotonic);
+        // The holder may have released via the fast path between our
+        // tryAcquireLocked re-check and setting waiters_bit; without
+        // this grant pass we would sleep on a free lock (lost wakeup).
+        self.grantQueuedLocked();
         self.queue_lock.unlock();
 
         while (waiter.granted.load(.acquire) == 0) {
@@ -299,9 +303,21 @@ pub const LWLock = struct {
             .shared => s - 1,
             .exclusive => s & ~excl_bit,
         };
+        // Publish the release (waiters_bit still set, so the fast path
+        // cannot barge), then grant queued waiters.
+        self.state.store(s, .release);
+        self.grantQueuedLocked();
+    }
 
-        // Grant from the head of the queue while grantable: one exclusive
-        // waiter, or a consecutive batch of shared waiters.
+    /// Grant waiters from the head of the queue while grantable: one
+    /// exclusive waiter, or a consecutive batch of shared waiters.
+    /// Caller holds queue_lock. The state word is published before
+    /// any waiter is woken, so a woken holder that releases at once
+    /// observes the ownership recorded for it.
+    fn grantQueuedLocked(self: *LWLock) void {
+        var s = self.state.load(.monotonic);
+        var granted_head: ?*Waiter = null;
+        var granted_tail: ?*Waiter = null;
         while (self.queue_head) |head| {
             const grantable = switch (head.mode) {
                 .shared => s & excl_bit == 0,
@@ -315,13 +331,28 @@ pub const LWLock = struct {
                 .exclusive => s | excl_bit,
             };
             head.next = null;
-            head.granted.store(1, .release);
-            futexWake(&head.granted, 1);
+            if (granted_tail) |tail| {
+                tail.next = head;
+            } else {
+                granted_head = head;
+            }
+            granted_tail = head;
             if (head.mode == .exclusive) break;
         }
 
         if (self.queue_head == null) s &= ~waiters_bit;
+        // Publish the new state BEFORE waking granted waiters: a woken
+        // holder may release immediately, and its release must observe
+        // the ownership this grant recorded in the state word.
         self.state.store(s, .release);
+        var waiter = granted_head;
+        while (waiter) |w| {
+            const next = w.next;
+            w.next = null;
+            w.granted.store(1, .release);
+            futexWake(&w.granted, 1);
+            waiter = next;
+        }
     }
 
     /// Diagnostic: is the lock currently held (by anyone)?
