@@ -74,18 +74,18 @@ targets. See the Open questions section of each design document.
 
 ## Phase 3 — Storage, catalogs, DDL
 
-- [ ] Storage manager (md equivalent): relation files, forks, segments,
+- [x] Storage manager (md equivalent): relation files, forks, segments,
       fsync policy, pending deletes
-- [ ] Buffer manager: shared buffers, BufferDesc state word (PG19 layout),
+- [x] Buffer manager: shared buffers, BufferDesc state word (PG19 layout),
       clock sweep, pin/unpin discipline
-- [ ] WAL: segment files, XLogRecord framing, CRC-32C, insert + flush,
+- [x] WAL: segment files, XLogRecord framing, CRC-32C, insert + flush,
       full-page writes, group commit basics
-- [ ] pg_control, checkpoint record (RM_XLOG_ID), checkpointer thread,
+- [x] pg_control, checkpoint record (RM_XLOG_ID), checkpointer thread,
       background writer thread (minimal)
 - [ ] Crash recovery: redo from last checkpoint (heap/btree/xact/clog/
       smgr/dbase/relmap resource managers as they land)
-- [ ] CLOG (pg_xact) SLRU; XID assignment; commit/abort records
-- [ ] Catalogs: minimal set (design/04 §7.1), bootstrap per D2,
+- [x] CLOG (pg_xact) SLRU; XID assignment; commit/abort records
+- [x] Catalogs: minimal set (design/04 §7.1), bootstrap per D2,
       relcache/syscache per D4
 - [ ] CREATE DATABASE (template copy), CREATE/DROP TABLE,
       ALTER TABLE ADD PRIMARY KEY, CREATE INDEX (B-tree build, btbuild)
