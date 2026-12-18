@@ -47,8 +47,8 @@ jobs:
           pgbench --version
           /usr/lib/postgresql/18/bin/postgres --version
 
-      - name: Build
-        run: zig build
+      - name: Build (release)
+        run: zig build -Doptimize=ReleaseFast
 
       - name: Unit tests
         run: zig build test
