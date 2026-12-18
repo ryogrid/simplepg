@@ -12,7 +12,7 @@ permissions:
 jobs:
   build-test-demo:
     name: Build, test, psql + pgbench demo
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     env:
       ZIG_VERSION: 0.17.1
@@ -35,7 +35,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            flex bison postgresql-client
+            flex bison postgresql-client-18
 
       - name: Show tool versions
         run: |
@@ -60,7 +60,7 @@ jobs:
 
           DATA_DIR="$(mktemp -d)/data"
           SERVER_LOG="$(mktemp)"
-          PSQL=(psql -h 127.0.0.1 -p "$SIMPLEPG_PORT" -U postgres -d postgres
+          PSQL=(env PGCONNECT_TIMEOUT=5 psql -h 127.0.0.1 -p "$SIMPLEPG_PORT" -U postgres -d postgres
                 -v ON_ERROR_STOP=1)
           PGBENCH=(pgbench -h 127.0.0.1 -p "$SIMPLEPG_PORT" -U postgres)
 
@@ -140,11 +140,11 @@ jobs:
             echo "| --- | ---: | ---: | ---: |"
             for label in simple prepared; do
               file="pgbench-${label}.txt"
-              txns="$(grep 'number of transactions actually processed' "$file" \
-                | awk '{print $NF}')"
+              txns="$(grep -m1 'number of transactions actually processed' "$file" \
+                | awk '{print $NF}' || true)"
               failed="$(grep 'number of failed transactions' "$file" \
-                | sed -E 's/.*: ([0-9]+).*/\1/')"
-              tps="$(grep '^tps = ' "$file" | awk '{print $3}')"
+                | sed -E 's/.*: ([0-9]+).*/\1/' || true)"
+              tps="$(grep -m1 '^tps = ' "$file" | awk '{print $3}' || true)"
               echo "| ${label} | ${txns} | ${failed} | ${tps} |"
             done
           } >> "$GITHUB_STEP_SUMMARY"
