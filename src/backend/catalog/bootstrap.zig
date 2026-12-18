@@ -239,9 +239,11 @@ test "bootstrap into temp dir with fake storage" {
     var fake = FakeStorage{};
     try runInitdbCli(std.testing.allocator, &.{ "-D", data_dir }, fake.storage());
 
-    // 3 shared catalogs once + 12 per-database catalogs x 3 databases.
-    try std.testing.expectEqual(@as(usize, 3), fake.shared_files);
-    try std.testing.expectEqual(@as(usize, 3 + 15 * 3), fake.relation_files); // 15 catalogs (incl. pg_attrdef/pg_publication*)
+    // 4 shared catalogs once (incl. pg_roles) + 19 per-database
+    // catalogs x 3 databases (incl. pg_inherits/pg_policy/
+    // pg_statistic_ext/pg_publication_namespace for psql \d).
+    try std.testing.expectEqual(@as(usize, 4), fake.shared_files);
+    try std.testing.expectEqual(@as(usize, 4 + 19 * 3), fake.relation_files);
     try std.testing.expect(fake.total_pages >= fake.relation_files);
     try std.testing.expect(fake.control_written and fake.checkpoint_written);
 

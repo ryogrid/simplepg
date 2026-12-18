@@ -261,7 +261,7 @@ pub const ColumnInfo = struct {
 };
 
 pub const RangeTblEntry = struct {
-    pub const Kind = enum { relation, subquery, values, join };
+    pub const Kind = enum { relation, subquery, values, join, function };
     kind: Kind,
     /// Relation OID for kind == .relation, else InvalidOid.
     relid: Oid = InvalidOid,
@@ -274,6 +274,10 @@ pub const RangeTblEntry = struct {
     subquery: ?*Query = null,
     /// VALUES rows for kind == .values (already type-resolved).
     values_lists: []const []const *Expr = &.{},
+    /// Range function (generate_series) for kind == .function:
+    /// analyzed argument exprs (may reference outer levels).
+    func_name: []const u8 = "",
+    func_args: []const *Expr = &.{},
     /// True if this entry appears in the FROM clause (PostgreSQL
     /// inFromCl); the DML result relation is not inFromCl unless it is
     /// also scanned.

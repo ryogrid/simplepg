@@ -165,11 +165,20 @@ pub const Func = enum {
     current_setting, // (text[, bool]) -> text
     array_to_string, // (text, text) -> text stand-in for aclitem[]
     pg_is_in_recovery,
+    pg_partition_ancestors, // (oid) -> oid, always NULL (no partitions)
+    pg_partition_root, // (oid) -> oid, always NULL
+    pg_relation_is_publishable, // (oid) -> bool
+    pg_get_statisticsobjdef_columns, // (oid) -> text, NULL
+    array_upper, // (text stand-in, int) -> int, NULL
+    any_eq, // elem = ANY(array text stand-in) -> bool
+    any_ne, // elem <> ANY(array text stand-in) -> bool
+    subscript, // base[index] over text/int2vector stand-in
+    array_of, // ARRAY(subquery) text stand-in: identity
 };
 
 pub const BoolOp = enum { and_, or_, not_ };
 pub const NullTestKind = enum { is_null, is_not_null, is_true, is_not_true, is_false, is_not_false };
-pub const AggKind = enum { count_star, count, sum, avg, min, max, bool_and, bool_or };
+pub const AggKind = enum { count_star, count, sum, avg, min, max, bool_and, bool_or, string_agg };
 
 pub const WhenClause = struct { cond: *const Expr, result: *const Expr };
 
@@ -249,6 +258,7 @@ pub const IndexQual = struct {
 pub const AggSpec = struct {
     kind: AggKind,
     arg: ?*const Expr = null, // null only for count_star
+    arg2: ?*const Expr = null, // string_agg delimiter
     distinct: bool = false,
 };
 
@@ -262,9 +272,14 @@ pub const PlanNode = union(enum) {
         scan_keys: []const IndexQual = &.{},
         direction: nbtree.ScanDirection = .forward,
     },
-    nest_loop: struct { left: *const Plan, right: *const Plan, join_type: JoinType = .inner },
-    hash_join: struct { left: *const Plan, right: *const Plan, join_type: JoinType = .inner, keys: []const JoinKey },
-    merge_join: struct { left: *const Plan, right: *const Plan, join_type: JoinType = .inner, keys: []const JoinKey },
+    // Join input widths (slot column counts) are carried explicitly:
+    // a null-extended outer-join row must be padded to the full
+    // combined width even when no joined row has been emitted yet
+    // (e.g. psql \d: pg_class LEFT JOIN pg_class tc ON toastrelid,
+    // first row unmatched). 0 = unknown, infer from rows (tests).
+    nest_loop: struct { left: *const Plan, right: *const Plan, join_type: JoinType = .inner, left_width: usize = 0, right_width: usize = 0 },
+    hash_join: struct { left: *const Plan, right: *const Plan, join_type: JoinType = .inner, keys: []const JoinKey, left_width: usize = 0, right_width: usize = 0 },
+    merge_join: struct { left: *const Plan, right: *const Plan, join_type: JoinType = .inner, keys: []const JoinKey, left_width: usize = 0, right_width: usize = 0 },
     sort: struct { child: *const Plan, keys: []const SortKey },
     hash_agg: struct { child: *const Plan, group_exprs: []const *const Expr = &.{}, aggs: []const AggSpec = &.{} },
     group_agg: struct { child: *const Plan, group_exprs: []const *const Expr = &.{}, aggs: []const AggSpec = &.{} },
@@ -272,6 +287,11 @@ pub const PlanNode = union(enum) {
     unique: struct { child: *const Plan, key_exprs: []const *const Expr },
     result: struct { child: ?*const Plan = null },
     values_scan: struct { rows: []const []const *const Expr },
+    /// generate_series(start, stop[, step]) range function.
+    function_scan: struct { args: []const *const Expr },
+    /// UNION [ALL]: concatenate child outputs (visible target list
+    /// width); distinct dedups whole rows (UNION without ALL).
+    append: struct { children: []const *const Plan, distinct: bool = false, col_types: []const Oid = &.{} },
     modify_table: struct {
         operation: ModifyOp,
         rel: RelHandle,
@@ -321,8 +341,13 @@ pub const Slot = struct {
         self.tid = tid;
         self.materialized = true;
     }
-    pub fn get(self: *const Slot, attno: u16) Datum {
-        std.debug.assert(attno >= 1 and attno <= self.values.len);
+    /// Fetch column `attno` (1-based). An out-of-range attno is a
+    /// planner/conversion bug, not a user error — but it must never
+    /// panic the server on a user query, so surface it as an
+    /// internal error (XX000) instead of asserting.
+    pub fn get(self: *const Slot, attno: u16) Error!Datum {
+        if (attno < 1 or attno > self.values.len)
+            return raise(elog.Sqlstate.internal_error, "Var attno {d} out of range for slot of width {d}", .{ attno, self.values.len });
         return self.values[attno - 1];
     }
 };
@@ -451,7 +476,7 @@ fn intRange(oid: Oid) struct { lo: i64, hi: i64 } {
     return switch (oid) {
         types.INT2OID => .{ .lo = std.math.minInt(i16), .hi = std.math.maxInt(i16) },
         types.INT4OID => .{ .lo = std.math.minInt(i32), .hi = std.math.maxInt(i32) },
-        types.OIDOID, types.REGCLASSOID, types.REGPROCOID, types.REGTYPEOID => .{ .lo = 0, .hi = std.math.maxInt(u32) },
+        types.OIDOID, types.REGCLASSOID, types.REGPROCOID, types.REGTYPEOID, types.REGNAMESPACEOID => .{ .lo = 0, .hi = std.math.maxInt(u32) },
         else => .{ .lo = std.math.minInt(i64), .hi = std.math.maxInt(i64) },
     };
 }
@@ -499,7 +524,7 @@ pub fn evalExpr(env: *Env, expr: *const Expr, ec: EContext) Error!Datum {
                 .inner => ec.inner,
                 .corr => env.corr_slot,
             } orelse return raise(elog.Sqlstate.internal_error, "Var with no slot in scope", .{});
-            return slot.get(v.attno);
+            return slot.get(v.attno); // Error!Datum propagates
         },
         .const_ => |d| return d,
         .param => |n| {
@@ -802,6 +827,7 @@ pub fn regexMatch(env: *Env, str: []const u8, pattern: []const u8, insensitive: 
 /// Text rendering of a value via its type output function.
 pub fn datumToText(env: *Env, d: Datum, type_oid: Oid) Error![]const u8 {
     if (d.isNull()) return "";
+    if (type_oid == 705) return d.asBytes(); // unknown literal
     if (isStringType(type_oid)) {
         return if (type_oid == types.BPCHAROID) types.bpcharOut(d.asBytes()) else d.asBytes();
     }
@@ -809,6 +835,16 @@ pub fn datumToText(env: *Env, d: Datum, type_oid: Oid) Error![]const u8 {
         if (env.reg_resolver) |r| {
             if (r.name_fn(r.ctx, env.alloc, @intCast(d.asInt()))) |name| return name;
         }
+    }
+    if (type_oid == types.REGNAMESPACEOID) {
+        // Seeded schemas only (no CREATE SCHEMA in v1).
+        return switch (d.asInt()) {
+            11 => "pg_catalog",
+            99 => "pg_toast",
+            2200 => "public",
+            16384 => "information_schema",
+            else => std.fmt.allocPrint(env.alloc, "{d}", .{d.asInt()}) catch return oom(),
+        };
     }
     if (type_oid == types.REGTYPEOID) {
         const buf = env.alloc.alloc(u8, 128) catch return oom();
@@ -818,6 +854,41 @@ pub fn datumToText(env: *Env, d: Datum, type_oid: Oid) Error![]const u8 {
     const out = types.output(type_oid, d, buf) catch
         return raise(elog.Sqlstate.feature_not_supported, "output for type {s} not supported", .{typeName(type_oid)});
     return out;
+}
+
+/// Iterate elements of an array text stand-in: '{a,b}' (elements
+/// may be double-quoted) or whitespace-separated vector text '1 2'.
+const ArrayElems = struct {
+    rest: []const u8,
+    brace: bool,
+    fn next(self: *ArrayElems) ?[]const u8 {
+        var s = std.mem.trim(u8, self.rest, " \t");
+        if (s.len == 0) return null;
+        if (self.brace) {
+            if (s[0] == '"') {
+                const end = std.mem.indexOfScalarPos(u8, s, 1, '"') orelse s.len;
+                const elem = s[1..end];
+                self.rest = if (end + 1 < s.len) s[end + 1 ..] else "";
+                if (self.rest.len > 0 and self.rest[0] == ',') self.rest = self.rest[1..];
+                return elem;
+            }
+            const end = std.mem.indexOfScalar(u8, s, ',') orelse s.len;
+            const elem = std.mem.trim(u8, s[0..end], " \t");
+            self.rest = if (end < s.len) s[end + 1 ..] else "";
+            return elem;
+        }
+        const end = std.mem.indexOfAny(u8, s, " \t") orelse s.len;
+        const elem = s[0..end];
+        self.rest = if (end < s.len) s[end + 1 ..] else "";
+        return elem;
+    }
+};
+
+fn arrayElems(text: []const u8) ArrayElems {
+    const s = std.mem.trim(u8, text, " \t");
+    if (s.len >= 2 and s[0] == '{' and s[s.len - 1] == '}')
+        return .{ .rest = s[1 .. s.len - 1], .brace = true };
+    return .{ .rest = s, .brace = false };
 }
 
 fn evalFunc(env: *Env, expr: *const Expr, func: Func, args: []const *const Expr, ec: EContext) Error!Datum {
@@ -960,6 +1031,39 @@ fn evalFunc(env: *Env, expr: *const Expr, func: Func, args: []const *const Expr,
             return Datum.fromBytes(if (vals[0].asInt() == 10) "postgres" else "");
         },
         .obj_description, .col_description => return Datum.null_datum,
+        .pg_partition_ancestors, .pg_partition_root, .pg_get_statisticsobjdef_columns, .array_upper => return Datum.null_datum,
+        .pg_relation_is_publishable => return Datum.fromBool(vals[0].asInt() != 0),
+        .array_of => return Datum.fromBytes(try datumToText(env, vals[0], args[0].result_type)),
+        .any_eq, .any_ne => {
+            // Array text stand-in '{a,b}' (or int2vector '1 2').
+            const elem = try datumToText(env, vals[0], args[0].result_type);
+            const arr = try datumToText(env, vals[1], args[1].result_type);
+            var it = arrayElems(arr);
+            var any_match = false;
+            var any_diff = false;
+            while (it.next()) |e| {
+                if (std.mem.eql(u8, e, elem)) any_match = true else any_diff = true;
+            }
+            return Datum.fromBool(if (func == .any_eq) any_match else any_diff);
+        },
+        .subscript => {
+            const base = try datumToText(env, vals[0], args[0].result_type);
+            const idx = vals[1].asInt();
+            // int2vector/oidvector subscripts are 0-based over
+            // whitespace-separated elements; array text '{a,b}'
+            // subscripts are 1-based.
+            const zero_based = args[0].result_type == types.INT2VECTOROID;
+            var it = arrayElems(base);
+            var i: i64 = if (zero_based) 0 else 1;
+            while (it.next()) |e| : (i += 1) {
+                if (i == idx) {
+                    if (expr.result_type == types.INT2OID or expr.result_type == types.INT4OID)
+                        return Datum.fromInt(std.fmt.parseInt(i64, e, 10) catch return Datum.null_datum);
+                    return Datum.fromBytes(e);
+                }
+            }
+            return Datum.null_datum;
+        },
         .pg_table_is_visible => return Datum.fromBool(vals[0].asInt() != 0),
         .pg_is_other_temp_schema => return Datum.fromBool(false),
         .has_privilege => return Datum.fromBool(true),
@@ -1194,6 +1298,7 @@ const AggState = struct {
     seen: bool = false,
     best: Datum = Datum.null_datum,
     bool_acc: ?bool = null,
+    text_acc: ?[]const u8 = null,
     distinct_keys: ?std.StringHashMap(void) = null,
 
     fn transition(self: *AggState, env: *Env, spec: AggSpec, ec: EContext) Error!void {
@@ -1237,6 +1342,19 @@ const AggState = struct {
             },
             .bool_and => self.bool_acc = (self.bool_acc orelse true) and v.asBool(),
             .bool_or => self.bool_acc = (self.bool_acc orelse false) or v.asBool(),
+            .string_agg => {
+                const part = try datumToText(env, v, spec.arg.?.result_type);
+                if (self.text_acc) |acc| {
+                    var delim: []const u8 = "";
+                    if (spec.arg2) |d| {
+                        const dv = try evalExpr(env, d, ec);
+                        if (!dv.isNull()) delim = try datumToText(env, dv, d.result_type);
+                    }
+                    self.text_acc = std.mem.concat(env.alloc, u8, &.{ acc, delim, part }) catch return oom();
+                } else {
+                    self.text_acc = env.alloc.dupe(u8, part) catch return oom();
+                }
+            },
         }
     }
 
@@ -1256,6 +1374,7 @@ const AggState = struct {
             },
             .min, .max => self.best,
             .bool_and, .bool_or => if (self.bool_acc) |b| Datum.fromBool(b) else Datum.null_datum,
+            .string_agg => if (self.text_acc) |acc| Datum.fromBytes(acc) else Datum.null_datum,
         };
     }
 };
@@ -1322,7 +1441,9 @@ pub const ExecNode = struct {
         unique: struct { child: *ExecNode, prev_keys: ?[]Datum = null },
         result: struct { child: ?*ExecNode, done: bool = false },
         values_scan: struct { idx: usize = 0, values: []Datum = &.{} },
+        function_scan: struct { started: bool = false, cur: i64 = 0, stop: i64 = 0, step: i64 = 1, empty: bool = true, values: [1]Datum = .{Datum.null_datum} },
         modify_table: struct { child: *ExecNode, done: bool = false, returning: []Row = &.{}, idx: usize = 0 },
+        append: struct { children: []*ExecNode, idx: usize = 0, seen: ?std.StringHashMap(void) = null },
     };
 
     pub fn init(env: *Env, plan: *const Plan) Error!*ExecNode {
@@ -1354,7 +1475,13 @@ pub const ExecNode = struct {
                 .child = if (n.child) |c| try ExecNode.init(env, c) else null,
             } },
             .values_scan => self.state = .{ .values_scan = .{} },
+            .function_scan => self.state = .{ .function_scan = .{} },
             .modify_table => |n| self.state = .{ .modify_table = .{ .child = try ExecNode.init(env, n.child) } },
+            .append => |n| {
+                const children = env.alloc.alloc(*ExecNode, n.children.len) catch return oom();
+                for (n.children, children) |c, *o| o.* = try ExecNode.init(env, c);
+                self.state = .{ .append = .{ .children = children } };
+            },
         }
         return self;
     }
@@ -1387,7 +1514,9 @@ pub const ExecNode = struct {
             .unique => |*s| s.child.end(),
             .result => |*s| if (s.child) |c| c.end(),
             .values_scan => {},
+            .function_scan => {},
             .modify_table => |*s| s.child.end(),
+            .append => |*s| for (s.children) |c| c.end(),
         }
     }
 
@@ -1439,7 +1568,13 @@ pub const ExecNode = struct {
                 s.done = false;
             },
             .values_scan => |*s| s.idx = 0,
+            .function_scan => |*s| s.started = false,
             .modify_table => return raise(elog.Sqlstate.feature_not_supported, "ModifyTable cannot be rescanned", .{}),
+            .append => |*s| {
+                for (s.children) |c| try c.rescan();
+                s.idx = 0;
+                s.seen = null;
+            },
         }
     }
 
@@ -1470,7 +1605,9 @@ pub const ExecNode = struct {
             .unique => self.nextUnique(outer),
             .result => self.nextResult(outer),
             .values_scan => self.nextValues(outer),
+            .function_scan => self.nextFunctionScan(outer),
             .modify_table => self.nextModify(outer),
+            .append => self.nextAppend(outer),
         };
     }
 
@@ -1574,26 +1711,63 @@ pub const ExecNode = struct {
         return evalQual(self.env, self.plan.qual, .{ .outer = &ls, .inner = &rs });
     }
 
+    /// Declared join input widths from the plan node (0 = unknown).
+    fn joinWidths(self: *ExecNode) struct { left: usize, right: usize } {
+        return switch (self.plan.node) {
+            .nest_loop => |n| .{ .left = n.left_width, .right = n.right_width },
+            .hash_join => |n| .{ .left = n.left_width, .right = n.right_width },
+            .merge_join => |n| .{ .left = n.left_width, .right = n.right_width },
+            else => .{ .left = 0, .right = 0 },
+        };
+    }
+
     fn emitJoin(self: *ExecNode, join_values: *[]Datum, left: Row, right: Row) Error!*Slot {
-        return self.emitJoinParts(join_values, left, right, left.values.len, right.values.len);
+        const w = self.joinWidths();
+        return self.emitJoinParts(
+            join_values,
+            left,
+            right,
+            if (w.left != 0) w.left else left.values.len,
+            if (w.right != 0) w.right else right.values.len,
+        );
     }
     fn emitJoinNullRight(self: *ExecNode, join_values: *[]Datum, left: Row, right_node: *ExecNode) Error!*Slot {
         _ = right_node;
-        // Right width: from a previous join row if known, else the
-        // targetlist must not reference inner vars (semi/anti/left
-        // with projection over outer only). Planner supplies width
-        // via targetlist vars; fall back to left width total guess 0.
-        const right_natts = if (join_values.len > left.values.len) join_values.len - left.values.len else 0;
-        return self.emitJoinParts(join_values, left, null, left.values.len, right_natts);
+        // Right width: declared plan width first; else infer from a
+        // previous joined row. (Inferring alone broke psql \d: the
+        // first LEFT JOIN row is unmatched, so no previous row
+        // exists and the null-extended slot came out too narrow.)
+        const w = self.joinWidths();
+        const right_natts = if (w.right != 0)
+            w.right
+        else if (join_values.len > left.values.len)
+            join_values.len - left.values.len
+        else
+            0;
+        const left_natts = if (w.left != 0) w.left else left.values.len;
+        return self.emitJoinParts(join_values, left, null, left_natts, right_natts);
+    }
+    fn emitJoinNullLeft(self: *ExecNode, join_values: *[]Datum, right: Row) Error!*Slot {
+        const w = self.joinWidths();
+        const left_natts = if (w.left != 0)
+            w.left
+        else if (join_values.len > right.values.len)
+            join_values.len - right.values.len
+        else
+            0;
+        const right_natts = if (w.right != 0) w.right else right.values.len;
+        return self.emitJoinParts(join_values, null, right, left_natts, right_natts);
     }
     fn emitJoinParts(self: *ExecNode, join_values: *[]Datum, left: ?Row, right: ?Row, left_natts: usize, right_natts: usize) Error!*Slot {
         const total = left_natts + right_natts;
         if (join_values.len != total)
             join_values.* = self.env.alloc.alloc(Datum, total) catch return oom();
+        // Bounds-guarded: a row narrower than the declared width
+        // pads with NULLs rather than panicking.
         for (0..left_natts) |i|
-            join_values.*[i] = if (left) |l| l.values[i] else Datum.null_datum;
+            join_values.*[i] = if (left != null and i < left.?.values.len) left.?.values[i] else Datum.null_datum;
         for (0..right_natts) |i|
-            join_values.*[left_natts + i] = if (right) |r| r.values[i] else Datum.null_datum;
+            join_values.*[left_natts + i] = if (right != null and i < right.?.values.len) right.?.values[i] else Datum.null_datum;
         var joined = Slot{};
         joined.storeVirtual(join_values.*, .{});
         var ls = Slot{};
@@ -1644,11 +1818,7 @@ pub const ExecNode = struct {
                     const i = s.emit_unmatched_inner;
                     s.emit_unmatched_inner += 1;
                     if (s.inner_matched[i]) continue;
-                    const left_natts = if (s.join_values.len > s.inner_rows[i].values.len)
-                        s.join_values.len - s.inner_rows[i].values.len
-                    else
-                        0;
-                    return self.emitJoinParts(&s.join_values, null, s.inner_rows[i], left_natts, s.inner_rows[i].values.len);
+                    return self.emitJoinNullLeft(&s.join_values, s.inner_rows[i]);
                 }
                 return null;
             }
@@ -1692,8 +1862,14 @@ pub const ExecNode = struct {
             const matched = s.outer_matched;
             s.outer_row = null;
             if (!matched and (n.join_type == .left or n.join_type == .full or n.join_type == .anti)) {
-                const right_natts = if (s.inner_rows.len > 0) s.inner_rows[0].values.len else 0;
-                return self.emitJoinParts(&s.join_values, finished, null, finished.values.len, right_natts);
+                if (self.joinWidths().right == 0 and s.inner_rows.len > 0) {
+                    // No declared width: seed join_values so the
+                    // helper can infer right width from inner rows.
+                    const total = finished.values.len + s.inner_rows[0].values.len;
+                    if (s.join_values.len != total)
+                        s.join_values = self.env.alloc.alloc(Datum, total) catch return oom();
+                }
+                return self.emitJoinNullRight(&s.join_values, finished, s.right);
             }
         }
     }
@@ -1718,11 +1894,7 @@ pub const ExecNode = struct {
                     const i = s.emit_unmatched_inner;
                     s.emit_unmatched_inner += 1;
                     if (s.inner_matched[i]) continue;
-                    const left_natts = if (s.join_values.len > inner[i].values.len)
-                        s.join_values.len - inner[i].values.len
-                    else
-                        0;
-                    return self.emitJoinParts(&s.join_values, null, inner[i], left_natts, inner[i].values.len);
+                    return self.emitJoinNullLeft(&s.join_values, inner[i]);
                 }
                 return null;
             }
@@ -1772,8 +1944,12 @@ pub const ExecNode = struct {
             const matched = s.outer_matched;
             s.outer_row = null;
             if (!matched and (n.join_type == .left or n.join_type == .full or n.join_type == .anti)) {
-                const right_natts = if (inner.len > 0) inner[0].values.len else 0;
-                return self.emitJoinParts(&s.join_values, finished, null, finished.values.len, right_natts);
+                if (self.joinWidths().right == 0 and inner.len > 0) {
+                    const total = finished.values.len + inner[0].values.len;
+                    if (s.join_values.len != total)
+                        s.join_values = self.env.alloc.alloc(Datum, total) catch return oom();
+                }
+                return self.emitJoinNullRight(&s.join_values, finished, s.right);
             }
         }
     }
@@ -1967,6 +2143,34 @@ pub const ExecNode = struct {
         return null;
     }
 
+    fn nextAppend(self: *ExecNode, outer: ?*const Slot) Error!?*Slot {
+        const n = self.plan.node.append;
+        const s = &self.state.append;
+        while (s.idx < s.children.len) {
+            const r = (try s.children[s.idx].next(outer)) orelse {
+                s.idx += 1;
+                continue;
+            };
+            const row = try dupeRow(self.env, r.values, r.tid);
+            if (n.distinct) {
+                if (s.seen == null) s.seen = std.StringHashMap(void).init(self.env.alloc);
+                var key_buf = std.ArrayList(u8).empty;
+                for (row.values, 0..) |v, i| {
+                    const ty: Oid = if (i < n.col_types.len) n.col_types[i] else types.TEXTOID;
+                    try encodeKey(self.env, &key_buf, ty, v);
+                }
+                const key = key_buf.toOwnedSlice(self.env.alloc) catch return oom();
+                if (s.seen.?.contains(key)) continue;
+                s.seen.?.put(key, {}) catch return oom();
+            }
+            var slot = Slot{};
+            slot.storeVirtual(row.values, row.tid);
+            if (!try evalQual(self.env, self.plan.qual, .{ .scan = &slot, .outer = outer })) continue;
+            return self.project(.{ .scan = &slot, .outer = outer }, &slot);
+        }
+        return null;
+    }
+
     fn nextResult(self: *ExecNode, outer: ?*const Slot) Error!?*Slot {
         const s = &self.state.result;
         if (s.child) |child| {
@@ -1998,6 +2202,40 @@ pub const ExecNode = struct {
                 v.* = try evalExpr(self.env, e, .{ .outer = outer });
             var slot = Slot{};
             slot.storeVirtual(s.values, .{});
+            const ec = EContext{ .scan = &slot, .outer = outer };
+            if (!try evalQual(self.env, self.plan.qual, ec)) continue;
+            return self.project(ec, &slot);
+        }
+        return null;
+    }
+
+    fn nextFunctionScan(self: *ExecNode, outer: ?*const Slot) Error!?*Slot {
+        const n = self.plan.node.function_scan;
+        const s = &self.state.function_scan;
+        if (!s.started) {
+            s.started = true;
+            s.empty = true;
+            // Args may reference the outer (correlated) slot.
+            const ec = EContext{ .outer = outer };
+            const start = try evalExpr(self.env, n.args[0], ec);
+            const stop = try evalExpr(self.env, n.args[1], ec);
+            const step = if (n.args.len > 2) try evalExpr(self.env, n.args[2], ec) else Datum.fromInt(1);
+            if (!start.isNull() and !stop.isNull() and !step.isNull() and step.asInt() != 0) {
+                s.cur = start.asInt();
+                s.stop = stop.asInt();
+                s.step = step.asInt();
+                s.empty = false;
+            }
+        }
+        while (!s.empty) {
+            if ((s.step > 0 and s.cur > s.stop) or (s.step < 0 and s.cur < s.stop)) {
+                s.empty = true;
+                break;
+            }
+            s.values[0] = Datum.fromInt(s.cur);
+            s.cur += s.step;
+            var slot = Slot{};
+            slot.storeVirtual(&s.values, .{});
             const ec = EContext{ .scan = &slot, .outer = outer };
             if (!try evalQual(self.env, self.plan.qual, ec)) continue;
             return self.project(ec, &slot);

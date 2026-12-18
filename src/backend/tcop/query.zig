@@ -397,7 +397,7 @@ const PlanCtx = struct {
                     sub.* = try self.plannerQuery(rte.subquery.?);
                     entry.subquery = sub;
                 },
-                .values, .join => {},
+                .values, .join, .function => {},
             }
             rtable.append(arena, entry) catch return error.OutOfMemory;
         }
@@ -900,6 +900,13 @@ const ExecCtx = struct {
         switch (jt.*) {
             .range_tbl_ref => |varno| {
                 const rte = q.rtable[varno - 1];
+                if (rte.kind == .function) {
+                    const fargs = self.arena.alloc(*const executor.Expr, rte.func_args.len) catch return error.OutOfMemory;
+                    for (rte.func_args, fargs) |a, *o|
+                        o.* = try self.expr(a, .{ .scan = self.outer_shape orelse &.{} });
+                    const p = try self.mkPlan(.{ .function_scan = .{ .args = fargs } });
+                    return .{ .plan = p, .shape = try self.rteShape(q, varno) };
+                }
                 if (rte.kind != .relation)
                     return unsupported("outer join over subquery/values is not supported yet", .{});
                 const rel = (try self.db.relationByOid(rte.relid)) orelse
@@ -917,7 +924,7 @@ const ExecCtx = struct {
                 for (f.fromlist[1..]) |item| {
                     const right = try self.directJointree(q, item);
                     const shape = try self.concatShape(conv.shape, right.shape);
-                    const p = try self.mkPlan(.{ .nest_loop = .{ .left = conv.plan, .right = right.plan, .join_type = .inner } });
+                    const p = try self.mkPlan(.{ .nest_loop = .{ .left = conv.plan, .right = right.plan, .join_type = .inner, .left_width = conv.shape.len, .right_width = right.shape.len } });
                     conv = .{ .plan = p, .shape = shape };
                 }
                 if (f.quals) |quals| {
@@ -943,7 +950,7 @@ const ExecCtx = struct {
                 // reordering, not done in v1.
                 if (jt_exec == .right or jt_exec == .full)
                     return unsupported("RIGHT/FULL JOIN is not supported yet", .{});
-                const p = try self.mkPlan(.{ .nest_loop = .{ .left = left.plan, .right = right.plan, .join_type = jt_exec } });
+                const p = try self.mkPlan(.{ .nest_loop = .{ .left = left.plan, .right = right.plan, .join_type = jt_exec, .left_width = left.shape.len, .right_width = right.shape.len } });
                 if (j.quals) |quals|
                     p.qual = try self.expr(quals, .{ .join = .{ .left = left.shape, .right = right.shape } });
                 return .{ .plan = p, .shape = try self.concatShape(left.shape, right.shape) };
@@ -951,9 +958,44 @@ const ExecCtx = struct {
         }
     }
 
-    fn convertSetOp(_: *ExecCtx, q: *const prim.Query) anyerror!Converted {
-        _ = q;
-        return unsupported("set operations (UNION/INTERSECT/EXCEPT) are not supported yet", .{});
+    fn convertSetOp(self: *ExecCtx, q: *const prim.Query) anyerror!Converted {
+        if (q.set_op != .union_op)
+            return unsupported("INTERSECT/EXCEPT are not supported yet", .{});
+        const left = try self.convertQuery(q.larg.?);
+        const right = try self.convertQuery(q.rarg.?);
+        // Both children project their visible target lists (analyzer
+        // already coerced them to the common output types).
+        const children = self.arena.alloc(*const executor.Plan, 2) catch return error.OutOfMemory;
+        children[0] = left.plan;
+        children[1] = right.plan;
+        const col_types = self.arena.alloc(Oid, q.target_list.len) catch return error.OutOfMemory;
+        for (q.target_list, col_types) |te, *o| o.* = prim.exprType(te.expr);
+        var plan = try self.mkPlan(.{ .append = .{
+            .children = children,
+            .distinct = !q.set_all,
+            .col_types = col_types,
+        } });
+        if (q.sort_clause.len > 0) {
+            const keys = self.arena.alloc(executor.SortKey, q.sort_clause.len) catch return error.OutOfMemory;
+            for (q.sort_clause, keys) |sc, *o| {
+                const te = targetByResno(q, sc.resno) orelse
+                    return unsupported("sort key without target entry", .{});
+                o.* = .{
+                    .expr = try self.mk(.{ .result_type = prim.exprType(te.expr), .node = .{ .var_ = .{ .scope = .scan, .attno = @intCast(sc.resno) } } }),
+                    .desc = sc.reverse,
+                    .nulls_first = sc.nulls_first,
+                };
+            }
+            plan = try self.mkPlan(.{ .sort = .{ .child = plan, .keys = keys } });
+        }
+        if (q.limit_count != null or q.limit_offset != null) {
+            plan = try self.mkPlan(.{ .limit = .{
+                .child = plan,
+                .count = if (q.limit_count) |e| try self.expr(e, .{ .scan = &.{} }) else null,
+                .offset = if (q.limit_offset) |e| try self.expr(e, .{ .scan = &.{} }) else null,
+            } });
+        }
+        return .{ .plan = plan, .shape = &.{}, .output = .visible };
     }
 
     fn convertInsertSelect(self: *ExecCtx, q: *const prim.Query) anyerror!Converted {
@@ -1015,6 +1057,17 @@ const ExecCtx = struct {
                 if (rte.kind == .values) {
                     const rows = try self.valuesRows(rte.values_lists);
                     const p = try self.mkPlan(.{ .values_scan = .{ .rows = rows } });
+                    p.qual = try self.qual(n.base.qual, .{ .scan = try self.rteShape(q, n.scanrelid) });
+                    return .{ .plan = p, .shape = try self.rteShape(q, n.scanrelid) };
+                }
+                if (rte.kind == .function) {
+                    // generate_series: args may reference outer
+                    // (correlated) Vars; same-level lateral Vars
+                    // resolve against the recorded outer shape.
+                    const fargs = self.arena.alloc(*const executor.Expr, rte.func_args.len) catch return error.OutOfMemory;
+                    for (rte.func_args, fargs) |a, *o|
+                        o.* = try self.expr(a, .{ .scan = self.outer_shape orelse &.{} });
+                    const p = try self.mkPlan(.{ .function_scan = .{ .args = fargs } });
                     p.qual = try self.qual(n.base.qual, .{ .scan = try self.rteShape(q, n.scanrelid) });
                     return .{ .plan = p, .shape = try self.rteShape(q, n.scanrelid) };
                 }
@@ -1232,10 +1285,10 @@ const ExecCtx = struct {
         const shape = try self.concatShape(left.shape, right.shape);
 
         const p = switch (kind) {
-            .nest_loop => try self.mkPlan(.{ .nest_loop = .{ .left = left.plan, .right = right.plan, .join_type = jt } }),
+            .nest_loop => try self.mkPlan(.{ .nest_loop = .{ .left = left.plan, .right = right.plan, .join_type = jt, .left_width = left.shape.len, .right_width = right.shape.len } }),
             .hash_join => blk: {
                 const keys = try self.joinKeys(hashquals, left.shape, right.shape);
-                break :blk try self.mkPlan(.{ .hash_join = .{ .left = left.plan, .right = right.plan, .join_type = jt, .keys = keys } });
+                break :blk try self.mkPlan(.{ .hash_join = .{ .left = left.plan, .right = right.plan, .join_type = jt, .keys = keys, .left_width = left.shape.len, .right_width = right.shape.len } });
             },
             .merge_join => blk: {
                 // Planner wrapped both inputs in Sort nodes keyed on
@@ -1243,7 +1296,7 @@ const ExecCtx = struct {
                 // already happened inside convertPlan. Executor
                 // merge join needs per-side key exprs.
                 const keys = try self.joinKeys(mergequals, left.shape, right.shape);
-                break :blk try self.mkPlan(.{ .merge_join = .{ .left = left.plan, .right = right.plan, .join_type = jt, .keys = keys } });
+                break :blk try self.mkPlan(.{ .merge_join = .{ .left = left.plan, .right = right.plan, .join_type = jt, .keys = keys, .left_width = left.shape.len, .right_width = right.shape.len } });
             },
         };
         p.qual = try self.qual(joinquals, mode);
@@ -1300,6 +1353,7 @@ const ExecCtx = struct {
                 .kind = if (a.aggstar) .count_star else aggKind(a.aggname) orelse
                     return unsupported("aggregate {s} is not supported", .{a.aggname}),
                 .arg = if (a.args.len > 0) try self.expr(a.args[0], .{ .scan = child.shape }) else null,
+                .arg2 = if (a.args.len > 1) try self.expr(a.args[1], .{ .scan = child.shape }) else null,
                 .distinct = a.aggdistinct,
             };
         }
@@ -1578,6 +1632,15 @@ fn funcKind(name: []const u8) ?executor.Func {
         .{ "current_setting", executor.Func.current_setting },
         .{ "array_to_string", executor.Func.array_to_string },
         .{ "pg_is_in_recovery", executor.Func.pg_is_in_recovery },
+        .{ "pg_partition_ancestors", executor.Func.pg_partition_ancestors },
+        .{ "pg_partition_root", executor.Func.pg_partition_root },
+        .{ "pg_relation_is_publishable", executor.Func.pg_relation_is_publishable },
+        .{ "pg_get_statisticsobjdef_columns", executor.Func.pg_get_statisticsobjdef_columns },
+        .{ "array_upper", executor.Func.array_upper },
+        .{ "any_eq", executor.Func.any_eq },
+        .{ "any_ne", executor.Func.any_ne },
+        .{ "__subscript", executor.Func.subscript },
+        .{ "array", executor.Func.array_of },
     };
     inline for (map) |entry| {
         if (std.mem.eql(u8, name, entry[0])) return entry[1];
@@ -1593,6 +1656,7 @@ fn aggKind(name: []const u8) ?executor.AggKind {
     if (std.mem.eql(u8, name, "max")) return .max;
     if (std.mem.eql(u8, name, "bool_and")) return .bool_and;
     if (std.mem.eql(u8, name, "bool_or")) return .bool_or;
+    if (std.mem.eql(u8, name, "string_agg")) return .string_agg;
     return null;
 }
 
@@ -2794,6 +2858,16 @@ fn renderValue(db: *ca.Database, arena: Allocator, v: Datum, type_oid: Oid, form
         const buf = arena.alloc(u8, 128) catch return error.OutOfMemory;
         if (types.formatTypeName(buf, @intCast(v.asInt()), -1)) |name| return name;
     }
+    if (type_oid == types.REGNAMESPACEOID) {
+        // Seeded schemas only (no CREATE SCHEMA in v1).
+        return switch (v.asInt()) {
+            11 => "pg_catalog",
+            99 => "pg_toast",
+            2200 => "public",
+            16384 => "information_schema",
+            else => std.fmt.allocPrint(arena, "{d}", .{v.asInt()}) catch return error.OutOfMemory,
+        };
+    }
     const payload_len: usize = switch (v) { .bytes => |b| b.len, else => 0 };
     const buf = arena.alloc(u8, @max(payload_len, 128) + 64) catch return error.OutOfMemory;
     const text = types.output(type_oid, v, buf) catch
@@ -2813,7 +2887,7 @@ fn encodeBinary(arena: Allocator, v: Datum, type_oid: Oid) anyerror![]const u8 {
             std.mem.writeInt(i16, b[0..2], @intCast(v.asInt()), .big);
             return b;
         },
-        types.INT4OID, types.OIDOID, types.REGCLASSOID, types.REGPROCOID, types.REGTYPEOID => {
+        types.INT4OID, types.OIDOID, types.REGCLASSOID, types.REGPROCOID, types.REGTYPEOID, types.REGNAMESPACEOID => {
             const b = arena.alloc(u8, 4) catch return error.OutOfMemory;
             std.mem.writeInt(i32, b[0..4], @intCast(v.asInt()), .big);
             return b;

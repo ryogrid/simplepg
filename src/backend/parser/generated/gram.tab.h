@@ -35,8 +35,8 @@
    especially those whose name start with YY_ or yy_.  They are
    private implementation details that can be changed or removed.  */
 
-#ifndef YY_YY_GENERATED_GRAM_TAB_H_INCLUDED
-# define YY_YY_GENERATED_GRAM_TAB_H_INCLUDED
+#ifndef YY_YY_SRC_BACKEND_PARSER_GENERATED_GRAM_TAB_H_INCLUDED
+# define YY_YY_SRC_BACKEND_PARSER_GENERATED_GRAM_TAB_H_INCLUDED
 /* Debug traces.  */
 #ifndef YYDEBUG
 # define YYDEBUG 0
@@ -45,7 +45,7 @@
 extern int yydebug;
 #endif
 /* "%code requires" blocks.  */
-#line 17 "gram.y"
+#line 17 "src/backend/parser/gram.y"
 
 typedef struct SpParseCtx SpParseCtx;
 typedef struct SpNode SpNode;
@@ -116,6 +116,7 @@ SpNode *sp_range_var(SpParseCtx *, const char *, const char *, SpNode *);
 SpNode *sp_join_expr(SpParseCtx *, int, SpNode *, SpNode *, SpNode *,
 					 SpStrList *, SpNode *);
 SpNode *sp_range_subselect(SpParseCtx *, SpNode *, SpNode *);
+SpNode *sp_range_function(SpParseCtx *, SpNode *, SpNode *);
 SpNode *sp_sort_by(SpParseCtx *, SpNode *, int, int);
 SpNode *sp_column_def(SpParseCtx *, const char *, SpNode *, SpList *);
 SpNode *sp_constraint(SpParseCtx *, int, const char *, SpStrList *, SpNode *);
@@ -165,7 +166,7 @@ struct SpScanExtra {
 	int		token_start;
 };
 
-#line 169 "generated/gram.tab.h"
+#line 170 "src/backend/parser/generated/gram.tab.h"
 
 /* Token kinds.  */
 #ifndef YYTOKENTYPE
@@ -387,7 +388,7 @@ struct SpScanExtra {
 #if ! defined YYSTYPE && ! defined YYSTYPE_IS_DECLARED
 union YYSTYPE
 {
-#line 171 "gram.y"
+#line 172 "src/backend/parser/gram.y"
 
 	long long	ival;
 	char	   *str;
@@ -399,7 +400,7 @@ union YYSTYPE
 	struct { SpNode *select_stmt; SpList *values; } insert_rest;
 	struct { SpNode *quals; SpStrList *using_cols; } join_quals;
 
-#line 403 "generated/gram.tab.h"
+#line 404 "src/backend/parser/generated/gram.tab.h"
 
 };
 typedef union YYSTYPE YYSTYPE;
@@ -427,4 +428,4 @@ struct YYLTYPE
 int yyparse (void *scanner, SpParseCtx *ctx);
 
 
-#endif /* !YY_YY_GENERATED_GRAM_TAB_H_INCLUDED  */
+#endif /* !YY_YY_SRC_BACKEND_PARSER_GENERATED_GRAM_TAB_H_INCLUDED  */

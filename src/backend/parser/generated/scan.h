@@ -2,9 +2,9 @@
 #define yyHEADER_H 1
 #define yyIN_HEADER 1
 
-#line 6 "generated/scan.h"
+#line 6 "src/backend/parser/generated/scan.h"
 
-#line 8 "generated/scan.h"
+#line 8 "src/backend/parser/generated/scan.h"
 
 #define  YY_INT_ALIGNED short int
 
@@ -520,9 +520,9 @@ extern int yylex \
 #undef yyTABLES_NAME
 #endif
 
-#line 629 "scan.l"
+#line 629 "src/backend/parser/scan.l"
 
 
-#line 527 "generated/scan.h"
+#line 527 "src/backend/parser/generated/scan.h"
 #undef yyIN_HEADER
 #endif /* yyHEADER_H */

@@ -24,6 +24,7 @@ pub const TypeInfo = struct {
 pub const BOOLOID: Oid = 16;
 pub const CHAROID: Oid = 18; // "char", single byte
 pub const NAMEOID: Oid = 19;
+pub const INT2VECTOROID: Oid = 22;
 pub const INT8OID: Oid = 20;
 pub const INT2OID: Oid = 21;
 pub const INT4OID: Oid = 23;
@@ -38,6 +39,7 @@ pub const TIMESTAMPTZOID: Oid = 1184;
 pub const REGPROCOID: Oid = 24;
 pub const REGCLASSOID: Oid = 2205;
 pub const REGTYPEOID: Oid = 2206;
+pub const REGNAMESPACEOID: Oid = 4089;
 
 pub const registry = [_]TypeInfo{
     .{ .oid = BOOLOID, .name = "bool", .typlen = 1, .typbyval = true, .typalign = 'c' },
@@ -60,10 +62,11 @@ pub const registry = [_]TypeInfo{
     .{ .oid = REGPROCOID, .name = "regproc", .typlen = 4, .typbyval = true, .typalign = 'i' },
     .{ .oid = REGCLASSOID, .name = "regclass", .typlen = 4, .typbyval = true, .typalign = 'i' },
     .{ .oid = REGTYPEOID, .name = "regtype", .typlen = 4, .typbyval = true, .typalign = 'i' },
+    .{ .oid = REGNAMESPACEOID, .name = "regnamespace", .typlen = 4, .typbyval = true, .typalign = 'i' },
 };
 
 pub fn isRegOidType(oid: Oid) bool {
-    return oid == REGCLASSOID or oid == REGPROCOID or oid == REGTYPEOID;
+    return oid == REGCLASSOID or oid == REGPROCOID or oid == REGTYPEOID or oid == REGNAMESPACEOID;
 }
 
 /// format_type(oid, typmod) for the compiled-in type set (format_type.c
@@ -686,7 +689,7 @@ pub fn input(oid: Oid, s: []const u8, typmod: i32, buf: []u8) TypeError!Datum {
         INT2OID => Datum.fromInt(try int2In(s)),
         INT4OID => Datum.fromInt(try int4In(s)),
         INT8OID => Datum.fromInt(try int8In(s)),
-        OIDOID, REGPROCOID, REGCLASSOID, REGTYPEOID => Datum.fromInt(try oidIn(s)),
+        OIDOID, REGPROCOID, REGCLASSOID, REGTYPEOID, REGNAMESPACEOID => Datum.fromInt(try oidIn(s)),
         FLOAT4OID => Datum.fromFloat(try float4In(s)),
         FLOAT8OID => Datum.fromFloat(try float8In(s)),
         TEXTOID => blk: {
@@ -710,7 +713,7 @@ pub fn output(oid: Oid, d: Datum, buf: []u8) TypeError![]const u8 {
         CHAROID => std.mem.sliceTo(d.asBytes(), 0),
         NAMEOID, TEXTOID, VARCHAROID => d.asBytes(),
         BPCHAROID => bpcharOut(d.asBytes()),
-        INT2OID, INT4OID, INT8OID, OIDOID, REGPROCOID, REGCLASSOID, REGTYPEOID => intOut(buf, d.asInt()),
+        INT2OID, INT4OID, INT8OID, OIDOID, REGPROCOID, REGCLASSOID, REGTYPEOID, REGNAMESPACEOID => intOut(buf, d.asInt()),
         FLOAT4OID => float4Out(buf, @floatCast(d.asFloat())),
         FLOAT8OID => float8Out(buf, d.asFloat()),
         TIMESTAMPOID => timestampOut(buf, d.asTimestamp(), false),

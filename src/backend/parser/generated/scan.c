@@ -1,6 +1,6 @@
-#line 2 "generated/scan.c"
+#line 2 "src/backend/parser/generated/scan.c"
 
-#line 4 "generated/scan.c"
+#line 4 "src/backend/parser/generated/scan.c"
 
 #define  YY_INT_ALIGNED short int
 
@@ -576,7 +576,7 @@ static const flex_int16_t yy_chk[416] =
 #define yymore() yymore_used_but_not_detected
 #define YY_MORE_ADJ 0
 #define YY_RESTORE_YY_MORE_OFFSET
-#line 1 "scan.l"
+#line 1 "src/backend/parser/scan.l"
 /*-------------------------------------------------------------------------
  *
  * scan.l
@@ -593,7 +593,7 @@ static const flex_int16_t yy_chk[416] =
  *
  *-------------------------------------------------------------------------
  */
-#line 18 "scan.l"
+#line 18 "src/backend/parser/scan.l"
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -898,10 +898,10 @@ process_ident(char *text, int len)
 	text[n] = '\0';
 	return n;
 }
-#line 902 "generated/scan.c"
+#line 902 "src/backend/parser/generated/scan.c"
 #define YY_NO_INPUT 1
 
-#line 905 "generated/scan.c"
+#line 905 "src/backend/parser/generated/scan.c"
 
 #define INITIAL 0
 #define XSTR 1
@@ -1185,10 +1185,10 @@ YY_DECL
 		}
 
 	{
-#line 343 "scan.l"
+#line 343 "src/backend/parser/scan.l"
 
 
-#line 1192 "generated/scan.c"
+#line 1192 "src/backend/parser/generated/scan.c"
 
 	while ( /*CONSTCOND*/1 )		/* loops until end-of-file is reached */
 		{
@@ -1248,17 +1248,17 @@ do_action:	/* This label is used only to access EOF actions. */
 case 1:
 /* rule 1 can match eol */
 YY_RULE_SETUP
-#line 345 "scan.l"
+#line 345 "src/backend/parser/scan.l"
 { /* skip whitespace */ }
 	YY_BREAK
 case 2:
 YY_RULE_SETUP
-#line 347 "scan.l"
+#line 347 "src/backend/parser/scan.l"
 { /* line comment */ }
 	YY_BREAK
 case 3:
 YY_RULE_SETUP
-#line 349 "scan.l"
+#line 349 "src/backend/parser/scan.l"
 {
 						yyextra->comment_depth = 1;
 						BEGIN(XCOMMENT);
@@ -1267,12 +1267,12 @@ YY_RULE_SETUP
 
 case 4:
 YY_RULE_SETUP
-#line 354 "scan.l"
+#line 354 "src/backend/parser/scan.l"
 { yyextra->comment_depth++; }
 	YY_BREAK
 case 5:
 YY_RULE_SETUP
-#line 355 "scan.l"
+#line 355 "src/backend/parser/scan.l"
 {
 						if (--yyextra->comment_depth == 0)
 							BEGIN(INITIAL);
@@ -1281,16 +1281,16 @@ YY_RULE_SETUP
 case 6:
 /* rule 6 can match eol */
 YY_RULE_SETUP
-#line 359 "scan.l"
+#line 359 "src/backend/parser/scan.l"
 { /* skip */ }
 	YY_BREAK
 case 7:
 YY_RULE_SETUP
-#line 360 "scan.l"
+#line 360 "src/backend/parser/scan.l"
 { /* skip */ }
 	YY_BREAK
 case YY_STATE_EOF(XCOMMENT):
-#line 361 "scan.l"
+#line 361 "src/backend/parser/scan.l"
 {
 						scan_error(yyextra, yylloc->first_column,
 								   "unterminated /* comment");
@@ -1301,7 +1301,7 @@ case YY_STATE_EOF(XCOMMENT):
 
 case 8:
 YY_RULE_SETUP
-#line 369 "scan.l"
+#line 369 "src/backend/parser/scan.l"
 {
 						int		n = process_ident(yytext, yyleng);
 						int		tok = keyword_lookup(yytext);
@@ -1316,7 +1316,7 @@ YY_RULE_SETUP
 case 9:
 /* rule 9 can match eol */
 YY_RULE_SETUP
-#line 380 "scan.l"
+#line 380 "src/backend/parser/scan.l"
 {
 						/* quoted identifier */
 						buf_reset(yyextra);
@@ -1341,7 +1341,7 @@ YY_RULE_SETUP
 	YY_BREAK
 case 10:
 YY_RULE_SETUP
-#line 402 "scan.l"
+#line 402 "src/backend/parser/scan.l"
 {
 						scan_error(yyextra, yylloc->first_column,
 								   "zero-length delimited identifier");
@@ -1351,7 +1351,7 @@ YY_RULE_SETUP
 	YY_BREAK
 case 11:
 YY_RULE_SETUP
-#line 409 "scan.l"
+#line 409 "src/backend/parser/scan.l"
 {
 						char	buf[64];
 						int		i, j = 0;
@@ -1378,7 +1378,7 @@ YY_RULE_SETUP
 	YY_BREAK
 case 12:
 YY_RULE_SETUP
-#line 433 "scan.l"
+#line 433 "src/backend/parser/scan.l"
 {
 						char	buf[64];
 						int		i, j = 0;
@@ -1393,7 +1393,7 @@ YY_RULE_SETUP
 	YY_BREAK
 case 13:
 YY_RULE_SETUP
-#line 445 "scan.l"
+#line 445 "src/backend/parser/scan.l"
 {
 						yylval->ival = strtoll(yytext + 2, NULL, 8);
 						return ICONST;
@@ -1401,7 +1401,7 @@ YY_RULE_SETUP
 	YY_BREAK
 case 14:
 YY_RULE_SETUP
-#line 450 "scan.l"
+#line 450 "src/backend/parser/scan.l"
 {
 						yylval->ival = strtoll(yytext + 2, NULL, 2);
 						return ICONST;
@@ -1409,7 +1409,7 @@ YY_RULE_SETUP
 	YY_BREAK
 case 15:
 YY_RULE_SETUP
-#line 455 "scan.l"
+#line 455 "src/backend/parser/scan.l"
 {
 						yylval->str = sp_arena_strdup(yyextra->ctx,
 													  yytext, yyleng);
@@ -1418,7 +1418,7 @@ YY_RULE_SETUP
 	YY_BREAK
 case 16:
 YY_RULE_SETUP
-#line 461 "scan.l"
+#line 461 "src/backend/parser/scan.l"
 {
 						yylval->str = sp_arena_strdup(yyextra->ctx,
 													  yytext, yyleng);
@@ -1427,7 +1427,7 @@ YY_RULE_SETUP
 	YY_BREAK
 case 17:
 YY_RULE_SETUP
-#line 467 "scan.l"
+#line 467 "src/backend/parser/scan.l"
 {
 						yylval->ival = strtoll(yytext + 1, NULL, 10);
 						return PARAM;
@@ -1435,7 +1435,7 @@ YY_RULE_SETUP
 	YY_BREAK
 case 18:
 YY_RULE_SETUP
-#line 472 "scan.l"
+#line 472 "src/backend/parser/scan.l"
 {
 						yyextra->dollar_tag = malloc(yyleng + 1);
 						memcpy(yyextra->dollar_tag, yytext, yyleng + 1);
@@ -1447,7 +1447,7 @@ YY_RULE_SETUP
 
 case 19:
 YY_RULE_SETUP
-#line 481 "scan.l"
+#line 481 "src/backend/parser/scan.l"
 {
 						if (strcmp(yytext, yyextra->dollar_tag) == 0)
 						{
@@ -1465,16 +1465,16 @@ YY_RULE_SETUP
 case 20:
 /* rule 20 can match eol */
 YY_RULE_SETUP
-#line 494 "scan.l"
+#line 494 "src/backend/parser/scan.l"
 { buf_addn(yyextra, yytext, yyleng); }
 	YY_BREAK
 case 21:
 YY_RULE_SETUP
-#line 495 "scan.l"
+#line 495 "src/backend/parser/scan.l"
 { buf_addc(yyextra, '$'); }
 	YY_BREAK
 case YY_STATE_EOF(XDOLQ):
-#line 496 "scan.l"
+#line 496 "src/backend/parser/scan.l"
 {
 						scan_error(yyextra, yyextra->token_start,
 								   "unterminated dollar-quoted string");
@@ -1486,7 +1486,7 @@ case YY_STATE_EOF(XDOLQ):
 
 case 22:
 YY_RULE_SETUP
-#line 505 "scan.l"
+#line 505 "src/backend/parser/scan.l"
 {
 						yyextra->token_start = yylloc->first_column;
 						buf_reset(yyextra);
@@ -1496,7 +1496,7 @@ YY_RULE_SETUP
 case 23:
 /* rule 23 can match eol */
 YY_RULE_SETUP
-#line 511 "scan.l"
+#line 511 "src/backend/parser/scan.l"
 {
 						/* bit-string literal: SCONST (deviation) */
 						yylval->str = sp_arena_strdup(yyextra->ctx,
@@ -1507,7 +1507,7 @@ YY_RULE_SETUP
 	YY_BREAK
 case 24:
 YY_RULE_SETUP
-#line 519 "scan.l"
+#line 519 "src/backend/parser/scan.l"
 {
 						yyextra->token_start = yylloc->first_column;
 						buf_reset(yyextra);
@@ -1517,12 +1517,12 @@ YY_RULE_SETUP
 
 case 25:
 YY_RULE_SETUP
-#line 526 "scan.l"
+#line 526 "src/backend/parser/scan.l"
 { buf_addc(yyextra, '\''); }
 	YY_BREAK
 case 26:
 YY_RULE_SETUP
-#line 527 "scan.l"
+#line 527 "src/backend/parser/scan.l"
 {
 						BEGIN(INITIAL);
 						yylloc->first_column = yyextra->token_start;
@@ -1533,11 +1533,11 @@ YY_RULE_SETUP
 case 27:
 /* rule 27 can match eol */
 YY_RULE_SETUP
-#line 533 "scan.l"
+#line 533 "src/backend/parser/scan.l"
 { buf_addn(yyextra, yytext, yyleng); }
 	YY_BREAK
 case YY_STATE_EOF(XSTR):
-#line 534 "scan.l"
+#line 534 "src/backend/parser/scan.l"
 {
 						scan_error(yyextra, yyextra->token_start,
 								   "unterminated quoted string");
@@ -1550,12 +1550,12 @@ case YY_STATE_EOF(XSTR):
 
 case 28:
 YY_RULE_SETUP
-#line 544 "scan.l"
+#line 544 "src/backend/parser/scan.l"
 { buf_addc(yyextra, '\''); }
 	YY_BREAK
 case 29:
 YY_RULE_SETUP
-#line 545 "scan.l"
+#line 545 "src/backend/parser/scan.l"
 {
 						BEGIN(INITIAL);
 						yylloc->first_column = yyextra->token_start;
@@ -1565,7 +1565,7 @@ YY_RULE_SETUP
 	YY_BREAK
 case 30:
 YY_RULE_SETUP
-#line 551 "scan.l"
+#line 551 "src/backend/parser/scan.l"
 {
 						char c = yytext[1];
 						buf_addc(yyextra,
@@ -1576,7 +1576,7 @@ YY_RULE_SETUP
 	YY_BREAK
 case 31:
 YY_RULE_SETUP
-#line 558 "scan.l"
+#line 558 "src/backend/parser/scan.l"
 {
 						buf_addc(yyextra,
 								 (char) strtol(yytext + 2, NULL, 16));
@@ -1584,7 +1584,7 @@ YY_RULE_SETUP
 	YY_BREAK
 case 32:
 YY_RULE_SETUP
-#line 562 "scan.l"
+#line 562 "src/backend/parser/scan.l"
 {
 						buf_addc(yyextra,
 								 (char) strtol(yytext + 1, NULL, 8));
@@ -1592,7 +1592,7 @@ YY_RULE_SETUP
 	YY_BREAK
 case 33:
 YY_RULE_SETUP
-#line 566 "scan.l"
+#line 566 "src/backend/parser/scan.l"
 {
 						/* encode as UTF-8 */
 						long cp = strtol(yytext + 2, NULL, 16);
@@ -1616,17 +1616,17 @@ YY_RULE_SETUP
 	YY_BREAK
 case 34:
 YY_RULE_SETUP
-#line 586 "scan.l"
+#line 586 "src/backend/parser/scan.l"
 { buf_addc(yyextra, yytext[1]); }
 	YY_BREAK
 case 35:
 /* rule 35 can match eol */
 YY_RULE_SETUP
-#line 587 "scan.l"
+#line 587 "src/backend/parser/scan.l"
 { buf_addn(yyextra, yytext, yyleng); }
 	YY_BREAK
 case YY_STATE_EOF(XESTR):
-#line 588 "scan.l"
+#line 588 "src/backend/parser/scan.l"
 {
 						scan_error(yyextra, yyextra->token_start,
 								   "unterminated quoted string");
@@ -1638,47 +1638,47 @@ case YY_STATE_EOF(XESTR):
 
 case 36:
 YY_RULE_SETUP
-#line 597 "scan.l"
+#line 597 "src/backend/parser/scan.l"
 { return LESS_EQUALS; }
 	YY_BREAK
 case 37:
 YY_RULE_SETUP
-#line 598 "scan.l"
+#line 598 "src/backend/parser/scan.l"
 { return GREATER_EQUALS; }
 	YY_BREAK
 case 38:
 YY_RULE_SETUP
-#line 599 "scan.l"
+#line 599 "src/backend/parser/scan.l"
 { return NOT_EQUALS; }
 	YY_BREAK
 case 39:
 YY_RULE_SETUP
-#line 600 "scan.l"
+#line 600 "src/backend/parser/scan.l"
 { return NOT_EQUALS; }
 	YY_BREAK
 case 40:
 YY_RULE_SETUP
-#line 601 "scan.l"
+#line 601 "src/backend/parser/scan.l"
 { return TYPECAST; }
 	YY_BREAK
 /* Regex match and LIKE-pattern operators (PostgreSQL Op tokens). */
 case 41:
-#line 604 "scan.l"
+#line 604 "src/backend/parser/scan.l"
 case 42:
-#line 605 "scan.l"
+#line 605 "src/backend/parser/scan.l"
 case 43:
-#line 606 "scan.l"
+#line 606 "src/backend/parser/scan.l"
 case 44:
-#line 607 "scan.l"
+#line 607 "src/backend/parser/scan.l"
 case 45:
-#line 608 "scan.l"
+#line 608 "src/backend/parser/scan.l"
 case 46:
-#line 609 "scan.l"
+#line 609 "src/backend/parser/scan.l"
 case 47:
-#line 610 "scan.l"
+#line 610 "src/backend/parser/scan.l"
 case 48:
 YY_RULE_SETUP
-#line 610 "scan.l"
+#line 610 "src/backend/parser/scan.l"
 {
 					yylval->str = sp_arena_strdup(yyextra->ctx,
 												  yytext, yyleng);
@@ -1687,7 +1687,7 @@ YY_RULE_SETUP
 	YY_BREAK
 case 49:
 YY_RULE_SETUP
-#line 615 "scan.l"
+#line 615 "src/backend/parser/scan.l"
 {
 						yylval->str = sp_arena_strdup(yyextra->ctx,
 													  "||", 2);
@@ -1696,12 +1696,12 @@ YY_RULE_SETUP
 	YY_BREAK
 case 50:
 YY_RULE_SETUP
-#line 621 "scan.l"
+#line 621 "src/backend/parser/scan.l"
 { return yytext[0]; }
 	YY_BREAK
 case 51:
 YY_RULE_SETUP
-#line 623 "scan.l"
+#line 623 "src/backend/parser/scan.l"
 {
 						scan_error(yyextra, yylloc->first_column,
 								   "invalid character");
@@ -1710,10 +1710,10 @@ YY_RULE_SETUP
 	YY_BREAK
 case 52:
 YY_RULE_SETUP
-#line 629 "scan.l"
+#line 629 "src/backend/parser/scan.l"
 ECHO;
 	YY_BREAK
-#line 1717 "generated/scan.c"
+#line 1717 "src/backend/parser/generated/scan.c"
 case YY_STATE_EOF(INITIAL):
 	yyterminate();
 
@@ -2868,6 +2868,6 @@ void yyfree (void * ptr , yyscan_t yyscanner)
 
 #define YYTABLES_NAME "yytables"
 
-#line 629 "scan.l"
+#line 629 "src/backend/parser/scan.l"
 
 

@@ -84,6 +84,7 @@ SpNode *sp_range_var(SpParseCtx *, const char *, const char *, SpNode *);
 SpNode *sp_join_expr(SpParseCtx *, int, SpNode *, SpNode *, SpNode *,
 					 SpStrList *, SpNode *);
 SpNode *sp_range_subselect(SpParseCtx *, SpNode *, SpNode *);
+SpNode *sp_range_function(SpParseCtx *, SpNode *, SpNode *);
 SpNode *sp_sort_by(SpParseCtx *, SpNode *, int, int);
 SpNode *sp_column_def(SpParseCtx *, const char *, SpNode *, SpList *);
 SpNode *sp_constraint(SpParseCtx *, int, const char *, SpStrList *, SpNode *);
@@ -381,6 +382,8 @@ table_ref:
 				{ $$ = sp_set_alias(CTX, $2, $4); }
 		|	'(' select_stmt ')' opt_alias_clause
 				{ $$ = sp_range_subselect(CTX, $2, $4); }
+		|	func_expr opt_alias_clause
+				{ $$ = sp_range_function(CTX, $1, $2); }
 		;
 
 joined_table:
@@ -1193,7 +1196,9 @@ operator_name:
 		;
 
 primary_expr:
-			columnref
+			primary_expr '[' a_expr ']'
+				{ $$ = sp_func_call(CTX, S1("__subscript"), L2($1, $3), 0, 0); }
+		|	columnref
 		|	ICONST					{ $$ = sp_int_const(CTX, $1); }
 		|	FCONST					{ $$ = sp_float_const(CTX, $1); }
 		|	SCONST					{ $$ = sp_string_const(CTX, $1); }
@@ -1264,6 +1269,9 @@ columnref:
 func_expr:
 			func_name '(' opt_func_args ')'
 				{ $$ = sp_func_call(CTX, $1, $3, 0, 0); }
+		|	func_name '(' select_stmt ')'
+				{ $$ = sp_func_call(CTX, $1,
+					L1(sp_sublink(CTX, SP_SUBLINK_SCALAR, NULL, $3)), 0, 0); }
 		|	func_name '(' '*' ')'
 				{ $$ = sp_func_call(CTX, $1, NULL, 1, 0); }
 		|	func_name '(' DISTINCT func_args ')'

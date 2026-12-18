@@ -52,6 +52,7 @@ pub const Node = union(enum) {
     alias: *Alias,
     join_expr: *JoinExpr,
     range_subselect: *RangeSubselect,
+    range_function: *RangeFunction,
     sort_by: *SortBy,
     type_name: *TypeName,
     column_def: *ColumnDef,
@@ -339,6 +340,11 @@ pub const JoinExpr = struct {
 
 pub const RangeSubselect = struct {
     subquery: *SelectStmt,
+    alias: ?*Alias = null,
+};
+
+pub const RangeFunction = struct {
+    func: *Node, // FuncCall
     alias: ?*Alias = null,
 };
 
@@ -657,6 +663,13 @@ export fn sp_join_expr(ctx: Ctx, jointype: c_int, larg: *Node, rarg: *Node, qual
 export fn sp_range_subselect(ctx: Ctx, subquery: *Node, alias: ?*Node) *Node {
     return allocNode(ctx, .{ .range_subselect = allocPayload(ctx, RangeSubselect, .{
         .subquery = subquery.select_stmt,
+        .alias = if (alias) |a| a.alias else null,
+    }) });
+}
+
+export fn sp_range_function(ctx: Ctx, func: *Node, alias: ?*Node) *Node {
+    return allocNode(ctx, .{ .range_function = allocPayload(ctx, RangeFunction, .{
+        .func = func,
         .alias = if (alias) |a| a.alias else null,
     }) });
 }

@@ -70,9 +70,8 @@ targets. See the Open questions section of each design document.
 - [x] Simple query protocol loop with stub executor (SELECT 1 path)
 - [x] Extended query protocol: Parse/Bind/Describe/Execute/Sync/Flush/Close
 - [x] ErrorResponse / NoticeResponse / CommandComplete / ReadyForQuery
-- [ ] psql connects and runs trivial queries (psql unavailable in VM;
-      verified with a Python wire-protocol client instead — SELECT 1,
-      BEGIN/SHOW/SET, extended Parse/Bind/Describe/Execute, 25P02 flow)
+- [x] psql connects and runs trivial queries (verified 2026-12-18 with
+      stock psql 19.0 from the oracle tree; see Phase 6)
 
 ## Phase 3 — Storage, catalogs, DDL
 
@@ -89,7 +88,7 @@ targets. See the Open questions section of each design document.
 - [x] CLOG (pg_xact) SLRU; XID assignment; commit/abort records
 - [x] Catalogs: minimal set (design/04 §7.1), bootstrap per D2,
       relcache/syscache per D4
-- [ ] CREATE DATABASE (template copy), CREATE/DROP TABLE,
+- [x] CREATE DATABASE (template copy), CREATE/DROP TABLE,
       ALTER TABLE ADD PRIMARY KEY, CREATE INDEX (B-tree build, btbuild)
 - [x] Heap access method: insert/update/delete, HOT updates, pruning
 
@@ -116,20 +115,58 @@ targets. See the Open questions section of each design document.
       (2026-12-18: vacuum.zig lazy vacuum + freeze + index bulk delete,
       ANALYZE reservoir sample -> in-memory stats store read by planner,
       autovacuum.zig launcher/worker + ddl AutovacuumBinding; thread
-      start wiring in postmaster/main still pending)
+      started from main after cluster open, joined on shutdown;
+      covers the postgres database only)
 - [x] FSM/VM forks; visibility map maintenance
       (2026-12-18: visibilitymap.zig PG layout 2 bits/page; set by
       vacuum, cleared by heap insert/update/delete in the same WAL
       record; redo VM byte offset fixed to PG layout)
 - [x] kill -9 recovery test (verified 2026-12-18 live wire test); page/WAL byte-compatibility checks vs oracle
 - [x] Regression suite grown to cover supported statement surface
-      (01_basic, 02_types, 03_txn, 04_index, 05_join_agg; 122 statements;
+      (01_basic … 06_psql_pgbench; 193 statements;
       COPY not covered by harness — pgbench -i acceptance covers it)
 
 ## Phase 6 — Acceptance
 
-- [ ] `pgbench -i` completes (drop/create/COPY FREEZE/vacuum/PK steps)
-- [ ] `pgbench` default TPC-B-like run completes, simple + extended +
-      prepared protocols
-- [ ] psql session: DDL, DML, COPY, transactions, error cases
-- [ ] README: build/run instructions, scope statement
+Verified 2026-12-18 against stock psql/pgbench 19.0 built from the
+`postgres/` oracle tree, on the development machine:
+
+- [x] `pgbench -i -s 1` completes (drop/create/COPY FREEZE/vacuum/PK
+      steps; 100,000 account rows, ~8.5 s)
+- [x] `pgbench` default TPC-B-like run completes with zero failed
+      transactions, simple + extended + prepared protocols
+      (~260 tps, 4 clients / 2 threads, scale factor 1)
+- [x] psql session: DDL, DML, COPY, transactions, error cases,
+      `\d <table>`, `\dt`
+- [x] kill -9 + restart: WAL recovery, then pgbench/psql work again
+      (replay is slow — see future work)
+- [x] README: build/run instructions, scope statement, limitations
+
+Acceptance fixes along the way: regclass/regproc/regtype/regnamespace
+resolution, catalog helper functions (format_type, pg_get_userbyid,
+pg_get_indexdef, …), OPERATOR(schema.op) + regex operators, COLLATE
+clause, LEFT JOIN + UNION execution, bpchar padding buffer sizing in
+COPY/INSERT, unique-check liveness for same-transaction updates,
+B-tree metapage pd_lower (FPI hole stripping zeroed the metadata),
+split/newroot redo payload alignment, join NULL-extension widths.
+
+## Future work (known gaps)
+
+- TOAST (rows currently capped at ~8 KB); numeric type (decimal
+  literals are float8, avg(int) returns float8)
+- RIGHT/FULL JOIN, outer join + aggregates, INTERSECT/EXCEPT,
+  UPDATE/DELETE FROM/USING references in SET/RETURNING
+- Column DEFAULT/CHECK, ADD/DROP COLUMN, expression/partial indexes,
+  temporary/unlogged tables, savepoints, ON CONFLICT
+- COPY binary and server-side file formats; EXPLAIN ANALYZE execution;
+  DISCARD ALL; prepared-statement invalidation on DDL
+- Non-C collations; PostgreSQL ARE regex extensions
+- Autovacuum for databases other than postgres; persistent ANALYZE
+  statistics (currently in-memory only)
+- Vacuum: visibility-map skipping, parallelism, cost delay, tail
+  truncation; catalog VACUUM coverage
+- Faster crash-recovery WAL replay; explicit shutdown checkpoint
+  (recovery currently covers clean shutdown too)
+- First user table OID 16384 collides with
+  INFORMATION_SCHEMA_NAMESPACE; ARRAY(subquery) is a text stand-in;
+  pg_partition_ancestors is a scalar NULL stand-in

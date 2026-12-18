@@ -256,14 +256,14 @@ const Analyzer = struct {
     fn isNumeric(oid: Oid) bool {
         return switch (oid) {
             types.INT2OID, types.INT4OID, types.INT8OID, types.FLOAT4OID, types.FLOAT8OID, types.OIDOID,
-            types.REGCLASSOID, types.REGPROCOID, types.REGTYPEOID => true,
+            types.REGCLASSOID, types.REGPROCOID, types.REGTYPEOID, types.REGNAMESPACEOID => true,
             else => false,
         };
     }
     fn isInteger(oid: Oid) bool {
         return switch (oid) {
             types.INT2OID, types.INT4OID, types.INT8OID, types.OIDOID,
-            types.REGCLASSOID, types.REGPROCOID, types.REGTYPEOID => true,
+            types.REGCLASSOID, types.REGPROCOID, types.REGTYPEOID, types.REGNAMESPACEOID => true,
             else => false,
         };
     }
@@ -281,7 +281,7 @@ const Analyzer = struct {
         return switch (oid) {
             types.INT2OID => 1,
             types.INT4OID => 2,
-            types.OIDOID, types.REGCLASSOID, types.REGPROCOID, types.REGTYPEOID => 3,
+            types.OIDOID, types.REGCLASSOID, types.REGPROCOID, types.REGTYPEOID, types.REGNAMESPACEOID => 3,
             types.INT8OID => 4,
             types.FLOAT4OID => 5,
             types.FLOAT8OID => 6,
@@ -307,6 +307,7 @@ const Analyzer = struct {
             types.REGCLASSOID => "regclass",
             types.REGPROCOID => "regproc",
             types.REGTYPEOID => "regtype",
+            types.REGNAMESPACEOID => "regnamespace",
             types.TIMESTAMPOID => "timestamp without time zone",
             types.TIMESTAMPTZOID => "timestamp with time zone",
             else => "unknown",
@@ -380,6 +381,19 @@ const Analyzer = struct {
                 const fninfo = self.provider.lookup_function(self.provider.ctx, qn.schema, qn.name, &.{}) orelse
                     return elog.ereportError(elog.Sqlstate.undefined_function, "function \"{s}\" does not exist", .{qn.name});
                 return fninfo.oid;
+            },
+            types.REGNAMESPACEOID => {
+                // Seeded schemas only (no CREATE SCHEMA in v1).
+                const known = .{
+                    .{ "pg_catalog", @as(Oid, 11) },
+                    .{ "pg_toast", @as(Oid, 99) },
+                    .{ "public", @as(Oid, 2200) },
+                    .{ "information_schema", @as(Oid, 16384) },
+                };
+                inline for (known) |e| {
+                    if (std.mem.eql(u8, qn.name, e[0])) return e[1];
+                }
+                return elog.ereportError(elog.makeSqlstate("3F000"), "schema \"{s}\" does not exist", .{qn.name});
             },
             else => unreachable,
         }
@@ -711,6 +725,47 @@ const Analyzer = struct {
                 const idx = try self.addRTE(lvl, rte, true);
                 return self.create(prim.JoinTree, .{ .range_tbl_ref = idx });
             },
+            .range_function => |rf| {
+                // Only generate_series in v1 (psql \d publication
+                // query). Args may reference outer levels (lateral
+                // correlation); they are analyzed in this level so
+                // outer vars get varlevelsup > 0.
+                if (rf.func.* != .func_call)
+                    return elog.ereportError(elog.Sqlstate.feature_not_supported, "unsupported FROM-clause function", .{});
+                const fc = rf.func.func_call;
+                const fname = fc.funcname[fc.funcname.len - 1];
+                if (!std.mem.eql(u8, fname, "generate_series") or fc.args.len < 2 or fc.args.len > 3)
+                    return elog.ereportError(elog.Sqlstate.feature_not_supported, "function {s} in FROM clause is not supported", .{fname});
+                var fargs = std.ArrayList(*prim.Expr).empty;
+                lvl.agg_forbidden = "FROM";
+                for (fc.args) |a| try fargs.append(self.arena, try self.transformExpr(lvl, a, null));
+                lvl.agg_forbidden = null;
+                var coltype: Oid = types.INT4OID;
+                for (fargs.items, 0..) |a, i| {
+                    const at = prim.exprType(a);
+                    if (at == types.INT8OID) coltype = types.INT8OID;
+                    if (at == UNKNOWNOID)
+                        fargs.items[i] = try self.coerce(a, types.INT4OID, -1, .implicit);
+                }
+                const aliasname = if (rf.alias) |a| a.aliasname else fname;
+                var colname: []const u8 = fname;
+                if (rf.alias) |a| {
+                    if (a.colnames.len > 1)
+                        return elog.ereportError(elog.makeSqlstate("42P10"), "function \"{s}\" has 1 column available but {d} columns specified", .{ fname, a.colnames.len });
+                    if (a.colnames.len == 1) colname = a.colnames[0];
+                }
+                const cols = try self.arena.alloc(prim.ColumnInfo, 1);
+                cols[0] = .{ .name = colname, .type_oid = coltype, .attnum = 1 };
+                const rte = try self.create(prim.RangeTblEntry, .{
+                    .kind = .function,
+                    .aliasname = aliasname,
+                    .columns = cols,
+                    .func_name = fname,
+                    .func_args = try fargs.toOwnedSlice(self.arena),
+                });
+                const idx = try self.addRTE(lvl, rte, true);
+                return self.create(prim.JoinTree, .{ .range_tbl_ref = idx });
+            },
             .join_expr => |je| {
                 const larg = try self.transformFromItem(lvl, je.larg);
                 const rarg = try self.transformFromItem(lvl, je.rarg);
@@ -859,6 +914,14 @@ const Analyzer = struct {
                     }
                 }
                 if (found) |f| return f;
+                // Whole-row reference to a single-column RTE by its
+                // alias (e.g. generate_series(...) s, then prattrs[s]
+                // in psql \d): resolves to the sole column.
+                for (l.namespace.items) |idx| {
+                    const rte = l.rtable.items[idx - 1];
+                    if (rte.columns.len == 1 and std.mem.eql(u8, rte.aliasname, colname) and !rte.columns[0].attisdropped)
+                        return self.makeVar(idx, rte.columns[0], level_sup);
+                }
             }
         }
         _ = lvl;
@@ -915,6 +978,32 @@ const Analyzer = struct {
     /// Binary operator resolution (PostgreSQL make_op / oper()): the
     /// compiled-in table for the v1 type set, provider fallback.
     fn makeOpExpr(self: *Analyzer, opname: []const u8, lexpr0: *prim.Expr, rexpr0: *prim.Expr) PgError!*prim.Expr {
+        // elem = ANY(array) / elem <> ANY(array): v1 arrays are text
+        // stand-ins ('{a,b}'), so this becomes a membership function
+        // over the array text (psql \d policy/statistics queries).
+        if ((std.mem.eql(u8, opname, "=") or std.mem.eql(u8, opname, "<>") or std.mem.eql(u8, opname, "!=")) and
+            rexpr0.* == .func_expr and std.mem.eql(u8, rexpr0.func_expr.funcname, "any") and rexpr0.func_expr.args.len == 1)
+        {
+            const args = try self.arena.alloc(*prim.Expr, 2);
+            args[0] = if (prim.exprType(lexpr0) == UNKNOWNOID)
+                try self.coerce(lexpr0, types.TEXTOID, -1, .implicit)
+            else
+                lexpr0;
+            const arr = rexpr0.func_expr.args[0];
+            args[1] = if (prim.exprType(arr) == UNKNOWNOID)
+                try self.coerce(arr, types.TEXTOID, -1, .implicit)
+            else
+                arr;
+            const argtypes = try self.arena.alloc(Oid, 2);
+            argtypes[0] = prim.exprType(lexpr0);
+            argtypes[1] = prim.exprType(args[1]);
+            return self.expr(.{ .func_expr = try self.create(prim.FuncExpr, .{
+                .funcname = if (std.mem.eql(u8, opname, "=")) "any_eq" else "any_ne",
+                .args = args,
+                .argtypes = argtypes,
+                .resulttype = types.BOOLOID,
+            }) });
+        }
         var lexpr = lexpr0;
         var rexpr = rexpr0;
         var lt = prim.exprType(lexpr);
@@ -1133,10 +1222,20 @@ const Analyzer = struct {
         .{ .name = "current_setting", .argtypes = &.{ types.TEXTOID, types.BOOLOID }, .rettype = types.TEXTOID },
         .{ .name = "array_to_string", .argtypes = &.{ types.TEXTOID, types.TEXTOID }, .rettype = types.TEXTOID },
         .{ .name = "pg_is_in_recovery", .argtypes = &.{}, .rettype = types.BOOLOID },
+        // psql \d surface: no partitions/publications/statistics in
+        // v1, so these are exact for every object that can exist.
+        // pg_partition_ancestors is set-returning in PostgreSQL;
+        // the scalar NULL stand-in makes `IN (SELECT ancestors
+        // UNION ALL VALUES (oid))` correct for non-partitions.
+        .{ .name = "pg_partition_ancestors", .argtypes = &.{types.OIDOID}, .rettype = types.OIDOID },
+        .{ .name = "pg_partition_root", .argtypes = &.{types.OIDOID}, .rettype = types.OIDOID },
+        .{ .name = "pg_relation_is_publishable", .argtypes = &.{types.OIDOID}, .rettype = types.BOOLOID },
+        .{ .name = "pg_get_statisticsobjdef_columns", .argtypes = &.{types.OIDOID}, .rettype = types.TEXTOID },
+        .{ .name = "array_upper", .argtypes = &.{ types.TEXTOID, types.INT4OID }, .rettype = types.INT4OID },
     };
 
     fn isAggName(name: []const u8) bool {
-        for ([_][]const u8{ "count", "sum", "avg", "min", "max" }) |n|
+        for ([_][]const u8{ "count", "sum", "avg", "min", "max", "string_agg" }) |n|
             if (std.mem.eql(u8, name, n)) return true;
         return false;
     }
@@ -1155,6 +1254,39 @@ const Analyzer = struct {
         const argtypes = try self.arena.alloc(Oid, args.items.len);
         for (args.items, 0..) |a, i| argtypes[i] = prim.exprType(a);
 
+        // Subscript base[index]: v1 arrays are text/int2vector
+        // stand-ins; result is int2 for int2vector (prattrs[s] in
+        // psql \d), text otherwise. Executor parses the stand-in.
+        if (std.mem.eql(u8, name, "__subscript") and args.items.len == 2) {
+            return self.expr(.{ .func_expr = try self.create(prim.FuncExpr, .{
+                .funcname = name,
+                .args = try args.toOwnedSlice(self.arena),
+                .argtypes = argtypes,
+                .resulttype = if (argtypes[0] == types.INT2VECTOROID) types.INT2OID else types.TEXTOID,
+            }) });
+        }
+        // ANY(array) placeholder: rewritten by makeOpExpr for
+        // = ANY / <> ANY; a bare ANY(...) is not executable.
+        if (std.mem.eql(u8, name, "any") and args.items.len == 1) {
+            return self.expr(.{ .func_expr = try self.create(prim.FuncExpr, .{
+                .funcname = name,
+                .args = try args.toOwnedSlice(self.arena),
+                .argtypes = argtypes,
+                .resulttype = argtypes[0],
+            }) });
+        }
+        // ARRAY(subquery): text stand-in. Only psql \d uses it
+        // (array_to_string(array(select rolname ...), ',')) over
+        // the always-empty pg_policy in v1, so scalar-subquery
+        // semantics never diverge observably; documented deviation.
+        if (std.mem.eql(u8, name, "array") and args.items.len == 1 and fc.args[0].* == .sub_link) {
+            return self.expr(.{ .func_expr = try self.create(prim.FuncExpr, .{
+                .funcname = name,
+                .args = try args.toOwnedSlice(self.arena),
+                .argtypes = argtypes,
+                .resulttype = types.TEXTOID,
+            }) });
+        }
         // pg_typeof(any) -> regtype: polymorphic, handled specially.
         if (std.mem.eql(u8, name, "pg_typeof") and args.items.len == 1) {
             return self.expr(.{ .func_expr = try self.create(prim.FuncExpr, .{
@@ -1233,7 +1365,17 @@ const Analyzer = struct {
         for (args.items, 0..) |a, i| argtypes[i] = prim.exprType(a);
 
         var result: Oid = undefined;
-        if (std.mem.eql(u8, name, "count")) {
+        if (std.mem.eql(u8, name, "string_agg")) {
+            if (args.items.len != 2 or fc.agg_star)
+                return elog.ereportError(elog.Sqlstate.undefined_function, "function string_agg() does not exist", .{});
+            for (args.items, 0..) |a, i| {
+                if (prim.exprType(a) != types.TEXTOID) {
+                    args.items[i] = try self.coerce(a, types.TEXTOID, -1, .implicit);
+                    argtypes[i] = types.TEXTOID;
+                }
+            }
+            result = types.TEXTOID;
+        } else if (std.mem.eql(u8, name, "count")) {
             if (!fc.agg_star and args.items.len != 1)
                 return elog.ereportError(elog.Sqlstate.undefined_function, "function count() does not exist", .{});
             result = types.INT8OID;
@@ -1287,7 +1429,11 @@ const Analyzer = struct {
     /// typenameTypeMod). Built-in spellings first, provider fallback.
     fn resolveTypeName(self: *Analyzer, tn: *parsenodes.TypeName) PgError!ResolvedType {
         if (tn.array_bounds > 0)
-            return elog.ereportError(elog.Sqlstate.feature_not_supported, "array types are not supported", .{});
+            // v1 has no array types; a cast to T[] yields the text
+            // stand-in ('{a,b}') so psql \d shapes like
+            // prattrs::int2[] analyze. DDL rejects array columns
+            // separately (ddl.zig).
+            return .{ .oid = types.TEXTOID };
         const name = tn.names[tn.names.len - 1];
         const schema: ?[]const u8 = if (tn.names.len > 1) tn.names[tn.names.len - 2] else null;
 
@@ -1308,6 +1454,7 @@ const Analyzer = struct {
                 .{ "regclass", types.REGCLASSOID },
                 .{ "regproc", types.REGPROCOID },
                 .{ "regtype", types.REGTYPEOID },
+                .{ "regnamespace", types.REGNAMESPACEOID },
             };
             inline for (aliases) |e| {
                 if (std.mem.eql(u8, name, e[0])) break :blk e[1];
@@ -1688,7 +1835,14 @@ const Analyzer = struct {
                 }
                 return "?column?";
             },
-            .func_expr => |f| return f.funcname,
+            .func_expr => |f| {
+                // Internal stand-in names are not SQL-visible:
+                // = ANY(...) and subscript are ?column? in PG.
+                if (std.mem.eql(u8, f.funcname, "any_eq") or
+                    std.mem.eql(u8, f.funcname, "any_ne") or
+                    std.mem.eql(u8, f.funcname, "__subscript")) return "?column?";
+                return f.funcname;
+            },
             .aggref => |a| return a.aggname,
             .sql_value_function => |s| return @tagName(s.op),
             else => return "?column?",

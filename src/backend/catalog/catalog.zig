@@ -170,6 +170,7 @@ pub const catalogs = [_]CatalogDef{
         .{ .name = "prrelid", .type_oid = types.OIDOID },
         .{ .name = "prqual", .type_oid = PG_NODE_TREEOID },
         .{ .name = "prattrs", .type_oid = INT2VECTOROID },
+        .{ .name = "prexcept", .type_oid = types.BOOLOID },
     } },
     .{ .oid = 3456, .name = "pg_collation", .shared = false, .columns = &.{
         .{ .name = "oid", .type_oid = types.OIDOID },
@@ -347,7 +348,60 @@ pub const catalogs = [_]CatalogDef{
         .{ .name = "typcollation", .type_oid = types.OIDOID },
         .{ .name = "typdefaultbin", .type_oid = PG_NODE_TREEOID },
         .{ .name = "typdefault", .type_oid = types.TEXTOID },
-    } },};
+    } },
+    // Empty-but-present catalogs psql \d queries unconditionally
+    // (no partitions/policies/publications/statistics in v1, so
+    // these stay empty; column subsets cover the \d query surface,
+    // array columns are text stand-ins like pg_database.datacl).
+    .{ .oid = 2611, .name = "pg_inherits", .shared = false, .columns = &.{
+        .{ .name = "inhrelid", .type_oid = types.OIDOID },
+        .{ .name = "inhparent", .type_oid = types.OIDOID },
+        .{ .name = "inhseqno", .type_oid = types.INT4OID },
+        .{ .name = "inhdetachpending", .type_oid = types.BOOLOID },
+    } },
+    .{ .oid = 3256, .name = "pg_policy", .shared = false, .columns = &.{
+        .{ .name = "oid", .type_oid = types.OIDOID },
+        .{ .name = "polname", .type_oid = types.NAMEOID },
+        .{ .name = "polrelid", .type_oid = types.OIDOID },
+        .{ .name = "polcmd", .type_oid = types.CHAROID },
+        .{ .name = "polpermissive", .type_oid = types.BOOLOID },
+        .{ .name = "polroles", .type_oid = types.TEXTOID },
+        .{ .name = "polqual", .type_oid = PG_NODE_TREEOID },
+        .{ .name = "polwithcheck", .type_oid = PG_NODE_TREEOID },
+    } },
+    .{ .oid = 3381, .name = "pg_statistic_ext", .shared = false, .columns = &.{
+        .{ .name = "oid", .type_oid = types.OIDOID },
+        .{ .name = "stxrelid", .type_oid = types.OIDOID },
+        .{ .name = "stxname", .type_oid = types.NAMEOID },
+        .{ .name = "stxnamespace", .type_oid = types.OIDOID },
+        .{ .name = "stxowner", .type_oid = types.OIDOID },
+        .{ .name = "stxstattarget", .type_oid = types.INT2OID },
+        .{ .name = "stxkeys", .type_oid = INT2VECTOROID },
+        .{ .name = "stxkind", .type_oid = types.TEXTOID },
+    } },
+    .{ .oid = 6237, .name = "pg_publication_namespace", .shared = false, .columns = &.{
+        .{ .name = "oid", .type_oid = types.OIDOID },
+        .{ .name = "pnpubid", .type_oid = types.OIDOID },
+        .{ .name = "pnnspid", .type_oid = types.OIDOID },
+    } },
+    // pg_roles is a view over pg_authid in PostgreSQL; v1 keeps a
+    // seeded table with the same name/columns psql reads.
+    .{ .oid = 2616, .name = "pg_roles", .shared = true, .columns = &.{
+        .{ .name = "oid", .type_oid = types.OIDOID },
+        .{ .name = "rolname", .type_oid = types.NAMEOID },
+        .{ .name = "rolsuper", .type_oid = types.BOOLOID },
+        .{ .name = "rolinherit", .type_oid = types.BOOLOID },
+        .{ .name = "rolcreaterole", .type_oid = types.BOOLOID },
+        .{ .name = "rolcreatedb", .type_oid = types.BOOLOID },
+        .{ .name = "rolcanlogin", .type_oid = types.BOOLOID },
+        .{ .name = "rolreplication", .type_oid = types.BOOLOID },
+        .{ .name = "rolconnlimit", .type_oid = types.INT4OID },
+        .{ .name = "rolpassword", .type_oid = types.TEXTOID },
+        .{ .name = "rolvaliduntil", .type_oid = types.TIMESTAMPTZOID },
+        .{ .name = "rolbypassrls", .type_oid = types.BOOLOID },
+        .{ .name = "rolconfig", .type_oid = types.TEXTOID },
+    } },
+};
 
 pub fn lookupCatalog(oid: Oid) ?*const CatalogDef {
     for (&catalogs) |*c| if (c.oid == oid) return c;
@@ -603,9 +657,15 @@ pub fn initialRows(alloc: std.mem.Allocator) ![]InitialRows {
         try out.append(alloc, .{ .catalog_oid = 1259, .rows = try class_rows.toOwnedSlice(alloc) });
         try out.append(alloc, .{ .catalog_oid = 1249, .rows = try attr_rows.toOwnedSlice(alloc) });
     }
+    // pg_roles: mirror of the pg_authid bootstrap row.
+    {
+        var rows = std.ArrayList([]const Datum).empty;
+        try rows.append(alloc, try row(alloc, &.{ I(BOOTSTRAP_SUPERUSERID), S("postgres"), B(true), B(true), B(true), B(true), B(true), B(true), I(-1), N, N, B(true), N }));
+        try out.append(alloc, .{ .catalog_oid = 2616, .rows = try rows.toOwnedSlice(alloc) });
+    }
     // Empty-but-present catalogs: pg_index, pg_depend, pg_cast,
     // pg_operator, pg_proc, pg_constraint (seeded by later phases).
-    for ([_]Oid{ 2610, 2608, 2605, 2617, 1255, 2606, 2604, 6104, 6106 }) |oid| {
+    for ([_]Oid{ 2610, 2608, 2605, 2617, 1255, 2606, 2604, 6104, 6106, 2611, 3256, 3381, 6237 }) |oid| {
         try out.append(alloc, .{ .catalog_oid = oid, .rows = &.{} });
     }
     return out.toOwnedSlice(alloc);
