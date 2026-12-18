@@ -1,0 +1,152 @@
+name: CI
+
+# Manual trigger only: run from the Actions tab ("Run workflow").
+# The postgres/ submodule (reference oracle) is not needed here, so
+# checkout does not initialize submodules.
+"on":
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test-demo:
+    name: Build, test, psql + pgbench demo
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ZIG_VERSION: 0.17.1
+      SIMPLEPG_PORT: "55432"
+    steps:
+      - name: Check out repository (no submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Install Zig ${{ env.ZIG_VERSION }}
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz" \
+            | tar -xJ -C /tmp
+          echo "/tmp/zig-x86_64-linux-${ZIG_VERSION}" >> "$GITHUB_PATH"
+
+      - name: Install flex, bison, PostgreSQL client tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            flex bison postgresql-client
+
+      - name: Show tool versions
+        run: |
+          zig version
+          flex --version | head -1
+          bison --version | head -1
+          psql --version
+          pgbench --version
+
+      - name: Build
+        run: zig build
+
+      - name: Unit tests
+        run: zig build test
+
+      - name: SQL regression suite
+        run: python3 test/scripts/run_regression.py
+
+      - name: Demo - psql access and pgbench against simplepg
+        run: |
+          set -euo pipefail
+
+          DATA_DIR="$(mktemp -d)/data"
+          SERVER_LOG="$(mktemp)"
+          PSQL=(psql -h 127.0.0.1 -p "$SIMPLEPG_PORT" -U postgres -d postgres
+                -v ON_ERROR_STOP=1)
+          PGBENCH=(pgbench -h 127.0.0.1 -p "$SIMPLEPG_PORT" -U postgres)
+
+          echo "== initdb =="
+          ./zig-out/bin/simplepg --initdb -D "$DATA_DIR"
+
+          echo "== starting simplepg on port $SIMPLEPG_PORT =="
+          ./zig-out/bin/simplepg -D "$DATA_DIR" -p "$SIMPLEPG_PORT" \
+            >"$SERVER_LOG" 2>&1 &
+          SERVER_PID=$!
+
+          cleanup() {
+            status=$?
+            kill "$SERVER_PID" 2>/dev/null || true
+            wait "$SERVER_PID" 2>/dev/null || true
+            if [ "$status" -ne 0 ]; then
+              echo "== simplepg server log (demo failed) =="
+              cat "$SERVER_LOG" || true
+            fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+
+          echo "== waiting for server readiness =="
+          for _ in $(seq 1 60); do
+            if "${PSQL[@]}" -tAc 'select 1' >/dev/null 2>&1; then
+              break
+            fi
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+              echo "simplepg exited during startup" >&2
+              exit 1
+            fi
+            sleep 0.5
+          done
+          "${PSQL[@]}" -tAc 'select 1' >/dev/null
+
+          {
+            echo "## simplepg demo"
+            echo
+            echo "### psql session"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "== psql session =="
+          "${PSQL[@]}" -e <<'SQL' | tee -a "$GITHUB_STEP_SUMMARY"
+          select version();
+          create table demo_users (id integer primary key, name text, score integer);
+          insert into demo_users values (1, 'alice', 90), (2, 'bob', 75), (3, 'carol', 88);
+          select * from demo_users order by score desc;
+          update demo_users set score = score + 5 where name = 'bob';
+          select name, score from demo_users where id = 2;
+          begin;
+          delete from demo_users where id = 3;
+          rollback;
+          select count(*) from demo_users;
+          \d demo_users
+          \dt
+          SQL
+
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+          echo "== pgbench -i -s 1 (initialization) =="
+          "${PGBENCH[@]}" -i -s 1 postgres
+
+          echo "== pgbench TPC-B, 4 clients, 10 s (simple protocol) =="
+          "${PGBENCH[@]}" -c 4 -j 2 -T 10 postgres | tee pgbench-simple.txt
+
+          echo "== pgbench TPC-B, 2 clients, 5 s (prepared protocol) =="
+          "${PGBENCH[@]}" -c 2 -j 2 -T 5 -M prepared postgres \
+            | tee pgbench-prepared.txt
+
+          {
+            echo
+            echo "### pgbench results"
+            echo
+            echo "| run | transactions | failed | tps |"
+            echo "| --- | ---: | ---: | ---: |"
+            for label in simple prepared; do
+              file="pgbench-${label}.txt"
+              txns="$(grep 'number of transactions actually processed' "$file" \
+                | awk '{print $NF}')"
+              failed="$(grep 'number of failed transactions' "$file" \
+                | sed -E 's/.*: ([0-9]+).*/\1/')"
+              tps="$(grep '^tps = ' "$file" | awk '{print $3}')"
+              echo "| ${label} | ${txns} | ${failed} | ${tps} |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "== demo finished OK =="
