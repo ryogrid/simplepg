@@ -132,13 +132,17 @@ jobs:
           "${PGBENCH[@]}" -c 2 -j 2 -T 5 -M prepared postgres \
             | tee pgbench-prepared.txt
 
+          echo "== pgbench select-only, 4 clients, 10 s =="
+          "${PGBENCH[@]}" -S -c 4 -j 2 -T 10 postgres \
+            | tee pgbench-select-only.txt
+
           {
             echo
             echo "### pgbench results"
             echo
             echo "| run | transactions | failed | tps |"
             echo "| --- | ---: | ---: | ---: |"
-            for label in simple prepared; do
+            for label in simple prepared select-only; do
               file="pgbench-${label}.txt"
               txns="$(grep -m1 'number of transactions actually processed' "$file" \
                 | awk '{print $NF}' || true)"
