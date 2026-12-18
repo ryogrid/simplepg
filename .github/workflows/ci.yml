@@ -136,7 +136,7 @@ jobs:
           # shared_buffers sized so the whole pgbench -s 1 dataset
           # (~31 MB including catalogs/indexes) fits in cache.
           ./zig-out/bin/simplepg -D "$DATA_DIR" -p "$SIMPLEPG_PORT" \
-            -c shared_buffers=256MB >"$SERVER_LOG" 2>&1 &
+            -c shared_buffers=256MB -c wal_buffers=8MB >"$SERVER_LOG" 2>&1 &
           SERVER_PID=$!
 
           echo "== waiting for simplepg readiness =="
@@ -180,7 +180,7 @@ jobs:
 
           echo "== starting PostgreSQL on port $POSTGRES_PORT =="
           "$PG_BIN/postgres" -D "$PG_DATA_DIR" -p "$POSTGRES_PORT" \
-            -c shared_buffers=256MB -c listen_addresses=127.0.0.1 \
+            -c shared_buffers=256MB -c wal_buffers=8MB -c listen_addresses=127.0.0.1 \
             -k /tmp >"$PG_LOG" 2>&1 &
           PG_PID=$!
 
@@ -196,7 +196,7 @@ jobs:
 
           {
             echo
-            echo "### pgbench results (shared_buffers=256MB both, warmup + measured)"
+            echo "### pgbench results (shared_buffers=256MB, wal_buffers=8MB both, warmup + measured)"
             echo
             echo "| server | run | transactions | failed | tps |"
             echo "| --- | --- | ---: | ---: | ---: |"
