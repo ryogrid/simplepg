@@ -17,6 +17,7 @@ jobs:
     env:
       ZIG_VERSION: 0.17.1
       SIMPLEPG_PORT: "55432"
+      POSTGRES_PORT: "55433"
     steps:
       - name: Check out repository (no submodules)
         uses: actions/checkout@v4
@@ -30,12 +31,12 @@ jobs:
             | tar -xJ -C /tmp
           echo "/tmp/zig-x86_64-linux-${ZIG_VERSION}" >> "$GITHUB_PATH"
 
-      - name: Install flex, bison, PostgreSQL client tools
+      - name: Install flex, bison, PostgreSQL client and server
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            flex bison postgresql-client-18
+            flex bison postgresql-client-18 postgresql-18
 
       - name: Show tool versions
         run: |
@@ -44,6 +45,7 @@ jobs:
           bison --version | head -1
           psql --version
           pgbench --version
+          /usr/lib/postgresql/18/bin/postgres --version
 
       - name: Build
         run: zig build
@@ -54,17 +56,80 @@ jobs:
       - name: SQL regression suite
         run: python3 test/scripts/run_regression.py
 
-      - name: Demo - psql access and pgbench against simplepg
+      - name: Demo - psql access and pgbench, simplepg vs PostgreSQL
         run: |
           set -euo pipefail
 
           DATA_DIR="$(mktemp -d)/data"
           SERVER_LOG="$(mktemp)"
+          PG_DATA_DIR="$(mktemp -d)/data"
+          PG_LOG="$(mktemp)"
+          PG_BIN=/usr/lib/postgresql/18/bin
+          SERVER_PID=""
+          PG_PID=""
           PSQL=(env PGCONNECT_TIMEOUT=5 psql -h 127.0.0.1 -p "$SIMPLEPG_PORT" -U postgres -d postgres
                 -v ON_ERROR_STOP=1)
-          PGBENCH=(pgbench -h 127.0.0.1 -p "$SIMPLEPG_PORT" -U postgres)
 
-          echo "== initdb =="
+          cleanup() {
+            status=$?
+            for pid in "$SERVER_PID" "$PG_PID"; do
+              if [ -n "$pid" ]; then
+                kill "$pid" 2>/dev/null || true
+                wait "$pid" 2>/dev/null || true
+              fi
+            done
+            if [ "$status" -ne 0 ]; then
+              echo "== simplepg server log (demo failed) =="
+              cat "$SERVER_LOG" || true
+              echo "== PostgreSQL server log (demo failed) =="
+              cat "$PG_LOG" || true
+            fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+
+          wait_ready() {
+            # $1 = port, $2 = pid, $3 = name
+            for _ in $(seq 1 60); do
+              if env PGCONNECT_TIMEOUT=5 psql -h 127.0.0.1 -p "$1" \
+                   -U postgres -d postgres -tAc 'select 1' >/dev/null 2>&1; then
+                return 0
+              fi
+              if ! kill -0 "$2" 2>/dev/null; then
+                echo "$3 exited during startup" >&2
+                return 1
+              fi
+              sleep 0.5
+            done
+            env PGCONNECT_TIMEOUT=5 psql -h 127.0.0.1 -p "$1" \
+              -U postgres -d postgres -tAc 'select 1' >/dev/null
+          }
+
+          # Same pgbench measurements for both servers: identical
+          # parameters, shared_buffers=256MB on both (set at server
+          # start), everything else at each server's defaults.
+          # Each benchmark: one warmup run (discarded), then one
+          # measured run (reported in the step summary).
+          run_benchmarks() {
+            server="$1"; port="$2"
+            local pgbench=(pgbench -h 127.0.0.1 -p "$port" -U postgres)
+            echo "== pgbench -i -s 1 on ${server} (initialization) =="
+            "${pgbench[@]}" -i -s 1 postgres
+            run_bench() {
+              label="$1"; shift
+              echo "== pgbench ${server} ${label}: warmup =="
+              "${pgbench[@]}" "$@" postgres
+              echo "== pgbench ${server} ${label}: measured =="
+              "${pgbench[@]}" "$@" postgres \
+                | tee "pgbench-${server}-${label}.txt"
+            }
+            run_bench simple              -c 4 -j 2 -T 10
+            run_bench prepared            -c 2 -j 2 -T 5 -M prepared
+            run_bench select-only         -S -c 4 -j 2 -T 10
+            run_bench select-only-prepared -S -c 2 -j 2 -T 5 -M prepared
+          }
+
+          echo "== simplepg initdb =="
           ./zig-out/bin/simplepg --initdb -D "$DATA_DIR"
 
           echo "== starting simplepg on port $SIMPLEPG_PORT =="
@@ -74,39 +139,17 @@ jobs:
             -c shared_buffers=256MB >"$SERVER_LOG" 2>&1 &
           SERVER_PID=$!
 
-          cleanup() {
-            status=$?
-            kill "$SERVER_PID" 2>/dev/null || true
-            wait "$SERVER_PID" 2>/dev/null || true
-            if [ "$status" -ne 0 ]; then
-              echo "== simplepg server log (demo failed) =="
-              cat "$SERVER_LOG" || true
-            fi
-            exit "$status"
-          }
-          trap cleanup EXIT
-
-          echo "== waiting for server readiness =="
-          for _ in $(seq 1 60); do
-            if "${PSQL[@]}" -tAc 'select 1' >/dev/null 2>&1; then
-              break
-            fi
-            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
-              echo "simplepg exited during startup" >&2
-              exit 1
-            fi
-            sleep 0.5
-          done
-          "${PSQL[@]}" -tAc 'select 1' >/dev/null
+          echo "== waiting for simplepg readiness =="
+          wait_ready "$SIMPLEPG_PORT" "$SERVER_PID" simplepg
 
           {
             echo "## simplepg demo"
             echo
-            echo "### psql session"
+            echo "### psql session (simplepg)"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-          echo "== psql session =="
+          echo "== psql session (simplepg) =="
           "${PSQL[@]}" -e <<'SQL' | tee -a "$GITHUB_STEP_SUMMARY"
           select version();
           create table demo_users (id integer primary key, name text, score integer);
@@ -124,37 +167,49 @@ jobs:
 
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
-          echo "== pgbench -i -s 1 (initialization) =="
-          "${PGBENCH[@]}" -i -s 1 postgres
+          run_benchmarks simplepg "$SIMPLEPG_PORT"
 
-          # Each benchmark: one warmup run (discarded), then one
-          # measured run (reported in the step summary).
-          run_bench() {
-            label="$1"; shift
-            echo "== pgbench ${label}: warmup =="
-            "${PGBENCH[@]}" "$@" postgres
-            echo "== pgbench ${label}: measured =="
-            "${PGBENCH[@]}" "$@" postgres | tee "pgbench-${label}.txt"
-          }
+          echo "== stopping simplepg =="
+          kill "$SERVER_PID"
+          wait "$SERVER_PID" 2>/dev/null || true
+          SERVER_PID=""
 
-          run_bench simple      -c 4 -j 2 -T 10
-          run_bench prepared    -c 2 -j 2 -T 5 -M prepared
-          run_bench select-only -S -c 4 -j 2 -T 10
+          echo "== PostgreSQL initdb =="
+          "$PG_BIN/initdb" -A trust -U postgres --locale=C \
+            --encoding=UTF8 -D "$PG_DATA_DIR"
+
+          echo "== starting PostgreSQL on port $POSTGRES_PORT =="
+          "$PG_BIN/postgres" -D "$PG_DATA_DIR" -p "$POSTGRES_PORT" \
+            -c shared_buffers=256MB -c listen_addresses=127.0.0.1 \
+            -k /tmp >"$PG_LOG" 2>&1 &
+          PG_PID=$!
+
+          echo "== waiting for PostgreSQL readiness =="
+          wait_ready "$POSTGRES_PORT" "$PG_PID" PostgreSQL
+
+          run_benchmarks postgresql "$POSTGRES_PORT"
+
+          echo "== stopping PostgreSQL =="
+          "$PG_BIN/pg_ctl" -D "$PG_DATA_DIR" stop -m fast || kill "$PG_PID"
+          wait "$PG_PID" 2>/dev/null || true
+          PG_PID=""
 
           {
             echo
-            echo "### pgbench results"
+            echo "### pgbench results (shared_buffers=256MB both, warmup + measured)"
             echo
-            echo "| run | transactions | failed | tps |"
-            echo "| --- | ---: | ---: | ---: |"
-            for label in simple prepared select-only; do
-              file="pgbench-${label}.txt"
-              txns="$(grep -m1 'number of transactions actually processed' "$file" \
-                | awk '{print $NF}' || true)"
-              failed="$(grep 'number of failed transactions' "$file" \
-                | sed -E 's/.*: ([0-9]+).*/\1/' || true)"
-              tps="$(grep -m1 '^tps = ' "$file" | awk '{print $3}' || true)"
-              echo "| ${label} | ${txns} | ${failed} | ${tps} |"
+            echo "| server | run | transactions | failed | tps |"
+            echo "| --- | --- | ---: | ---: | ---: |"
+            for server in simplepg postgresql; do
+              for label in simple prepared select-only select-only-prepared; do
+                file="pgbench-${server}-${label}.txt"
+                txns="$(grep -m1 'number of transactions actually processed' "$file" \
+                  | awk '{print $NF}' || true)"
+                failed="$(grep 'number of failed transactions' "$file" \
+                  | sed -E 's/.*: ([0-9]+).*/\1/' || true)"
+                tps="$(grep -m1 '^tps = ' "$file" | awk '{print $3}' || true)"
+                echo "| ${server} | ${label} | ${txns} | ${failed} | ${tps} |"
+              done
             done
           } >> "$GITHUB_STEP_SUMMARY"
 
