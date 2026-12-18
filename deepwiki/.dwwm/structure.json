@@ -1,0 +1,1263 @@
+{
+  "pages": [
+    {
+      "id": "1",
+      "title": "Overview",
+      "file": "1-Overview.md",
+      "parent": null,
+      "kind": "index",
+      "sources": [
+        "src/main.zig",
+        "build.zig",
+        "src/backend/postmaster/postmaster.zig",
+        "src/backend/tcop/dispatch.zig",
+        "src/backend/tcop/query.zig",
+        "src/backend/parser/parser.zig",
+        "src/backend/parser/analyze.zig",
+        "src/backend/optimizer/planner.zig",
+        "src/backend/executor/executor.zig",
+        "src/backend/access/heap/heapam.zig",
+        "src/backend/access/nbtree/nbtree.zig",
+        "src/backend/access/transam/xlog.zig",
+        "src/backend/storage/buffer/bufmgr.zig",
+        "src/backend/catalog/catalog_access.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "2",
+      "title": "Build System",
+      "file": "2-Build-System.md",
+      "parent": null,
+      "kind": "leaf",
+      "sources": [
+        "build.zig",
+        "build.zig.zon",
+        "src/backend/parser/gram.y",
+        "src/backend/parser/scan.l",
+        "src/backend/parser/generated/gram.tab.c",
+        "src/backend/parser/generated/gram.tab.h",
+        "src/backend/parser/generated/scan.c",
+        "src/backend/parser/generated/scan.h",
+        "src/backend/parser/parser.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "3",
+      "title": "Server Entry Point and Startup",
+      "file": "3-Server-Entry-Point-and-Startup.md",
+      "parent": null,
+      "kind": "leaf",
+      "sources": [
+        "src/main.zig",
+        "src/backend/catalog/bootstrap.zig",
+        "src/backend/catalog/catalog_access.zig",
+        "src/backend/postmaster/postmaster.zig",
+        "src/backend/postmaster/checkpointer.zig",
+        "src/backend/postmaster/autovacuum.zig",
+        "src/backend/utils/misc/guc.zig",
+        "src/backend/access/transam/redo.zig"
+      ],
+      "diagrams": [
+        "sequence",
+        "flowchart"
+      ]
+    },
+    {
+      "id": "4",
+      "title": "Query Lifecycle",
+      "file": "4-Query-Lifecycle.md",
+      "parent": null,
+      "kind": "leaf",
+      "sources": [
+        "src/backend/tcop/dispatch.zig",
+        "src/backend/tcop/query.zig",
+        "src/backend/parser/parser.zig",
+        "src/backend/parser/analyze.zig",
+        "src/backend/optimizer/planner.zig",
+        "src/backend/executor/executor.zig",
+        "src/backend/access/transam/xact.zig",
+        "src/backend/libpq/protocol.zig"
+      ],
+      "diagrams": [
+        "sequence"
+      ]
+    },
+    {
+      "id": "5",
+      "title": "Connection Handling and Wire Protocol",
+      "file": "5-Connection-Handling-and-Wire-Protocol.md",
+      "parent": null,
+      "kind": "section",
+      "sources": [
+        "src/backend/postmaster/postmaster.zig",
+        "src/backend/libpq/pqcomm.zig",
+        "src/backend/libpq/protocol.zig",
+        "src/backend/tcop/backend.zig",
+        "src/backend/tcop/dispatch.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "5.1",
+      "title": "Postmaster and Backend Threads",
+      "file": "5-Connection-Handling-and-Wire-Protocol/5.1-Postmaster-and-Backend-Threads.md",
+      "parent": "5",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/postmaster/postmaster.zig",
+        "src/backend/tcop/backend.zig",
+        "src/main.zig"
+      ],
+      "diagrams": [
+        "sequence",
+        "flowchart"
+      ]
+    },
+    {
+      "id": "5.2",
+      "title": "Wire Protocol Codec and Socket I/O",
+      "file": "5-Connection-Handling-and-Wire-Protocol/5.2-Wire-Protocol-Codec-and-Socket-IO.md",
+      "parent": "5",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/libpq/protocol.zig",
+        "src/backend/libpq/pqcomm.zig"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "5.3",
+      "title": "Backend Startup and Authentication",
+      "file": "5-Connection-Handling-and-Wire-Protocol/5.3-Backend-Startup-and-Authentication.md",
+      "parent": "5",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/tcop/backend.zig",
+        "src/backend/libpq/protocol.zig",
+        "src/backend/libpq/pqcomm.zig",
+        "src/backend/utils/misc/guc.zig"
+      ],
+      "diagrams": [
+        "sequence"
+      ]
+    },
+    {
+      "id": "5.4",
+      "title": "Message Dispatch Loop",
+      "file": "5-Connection-Handling-and-Wire-Protocol/5.4-Message-Dispatch-Loop.md",
+      "parent": "5",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/tcop/dispatch.zig",
+        "src/backend/tcop/stub_executor.zig",
+        "src/backend/libpq/protocol.zig",
+        "src/backend/utils/error/elog.zig"
+      ],
+      "diagrams": [
+        "sequence",
+        "flowchart"
+      ]
+    },
+    {
+      "id": "6",
+      "title": "Query Coordination",
+      "file": "6-Query-Coordination.md",
+      "parent": null,
+      "kind": "section",
+      "sources": [
+        "src/backend/tcop/query.zig",
+        "src/backend/tcop/dispatch.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "6.1",
+      "title": "Session and Query Execution",
+      "file": "6-Query-Coordination/6.1-Session-and-Query-Execution.md",
+      "parent": "6",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/tcop/query.zig",
+        "src/backend/tcop/dispatch.zig",
+        "src/backend/libpq/protocol.zig",
+        "src/backend/access/transam/xact.zig"
+      ],
+      "diagrams": [
+        "sequence"
+      ]
+    },
+    {
+      "id": "6.2",
+      "title": "Catalog Adapter and Planner Input",
+      "file": "6-Query-Coordination/6.2-Catalog-Adapter-and-Planner-Input.md",
+      "parent": "6",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/tcop/query.zig",
+        "src/backend/parser/analyze.zig",
+        "src/backend/optimizer/planner.zig",
+        "src/backend/catalog/catalog_access.zig",
+        "src/backend/nodes/primnodes.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "6.3",
+      "title": "Executor Plan Conversion",
+      "file": "6-Query-Coordination/6.3-Executor-Plan-Conversion.md",
+      "parent": "6",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/tcop/query.zig",
+        "src/backend/nodes/plannodes.zig",
+        "src/backend/executor/executor.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "6.4",
+      "title": "Utility Commands and COPY",
+      "file": "6-Query-Coordination/6.4-Utility-Commands-and-COPY.md",
+      "parent": "6",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/tcop/query.zig",
+        "src/backend/executor/executor.zig",
+        "src/backend/commands/ddl.zig",
+        "src/backend/utils/misc/guc.zig",
+        "src/backend/tcop/dispatch.zig"
+      ],
+      "diagrams": [
+        "sequence"
+      ]
+    },
+    {
+      "id": "7",
+      "title": "Parser",
+      "file": "7-Parser.md",
+      "parent": null,
+      "kind": "section",
+      "sources": [
+        "src/backend/parser/scan.l",
+        "src/backend/parser/gram.y",
+        "src/backend/parser/parser.zig",
+        "src/backend/nodes/parsenodes.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "7.1",
+      "title": "Lexer",
+      "file": "7-Parser/7.1-Lexer.md",
+      "parent": "7",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/parser/scan.l",
+        "src/backend/parser/generated/scan.h",
+        "src/backend/parser/parser.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "7.2",
+      "title": "Grammar",
+      "file": "7-Parser/7.2-Grammar.md",
+      "parent": "7",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/parser/gram.y",
+        "src/backend/parser/generated/gram.tab.h",
+        "src/backend/nodes/parsenodes.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "7.3",
+      "title": "Raw Parse Tree and Parser Interface",
+      "file": "7-Parser/7.3-Raw-Parse-Tree-and-Parser-Interface.md",
+      "parent": "7",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/parser/parser.zig",
+        "src/backend/nodes/parsenodes.zig",
+        "src/backend/parser/gram.y"
+      ],
+      "diagrams": [
+        "sequence"
+      ]
+    },
+    {
+      "id": "8",
+      "title": "Semantic Analysis",
+      "file": "8-Semantic-Analysis.md",
+      "parent": null,
+      "kind": "section",
+      "sources": [
+        "src/backend/parser/analyze.zig",
+        "src/backend/nodes/primnodes.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "8.1",
+      "title": "Analyzed Query Tree and Analyzer Interface",
+      "file": "8-Semantic-Analysis/8.1-Analyzed-Query-Tree-and-Analyzer-Interface.md",
+      "parent": "8",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/nodes/primnodes.zig",
+        "src/backend/parser/analyze.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "8.2",
+      "title": "Type Coercion and Parameters",
+      "file": "8-Semantic-Analysis/8.2-Type-Coercion-and-Parameters.md",
+      "parent": "8",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/parser/analyze.zig",
+        "src/backend/utils/adt/types.zig",
+        "src/backend/nodes/primnodes.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "8.3",
+      "title": "FROM Clause and Column Resolution",
+      "file": "8-Semantic-Analysis/8.3-FROM-Clause-and-Column-Resolution.md",
+      "parent": "8",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/parser/analyze.zig",
+        "src/backend/nodes/primnodes.zig",
+        "src/backend/nodes/parsenodes.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "8.4",
+      "title": "Expressions, Operators and Functions",
+      "file": "8-Semantic-Analysis/8.4-Expressions-Operators-and-Functions.md",
+      "parent": "8",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/parser/analyze.zig",
+        "src/backend/nodes/primnodes.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "8.5",
+      "title": "SELECT Analysis",
+      "file": "8-Semantic-Analysis/8.5-SELECT-Analysis.md",
+      "parent": "8",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/parser/analyze.zig",
+        "src/backend/nodes/primnodes.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "8.6",
+      "title": "DML and DDL Statement Analysis",
+      "file": "8-Semantic-Analysis/8.6-DML-and-DDL-Statement-Analysis.md",
+      "parent": "8",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/parser/analyze.zig",
+        "src/backend/nodes/primnodes.zig",
+        "src/backend/nodes/parsenodes.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "9",
+      "title": "Query Planner",
+      "file": "9-Query-Planner.md",
+      "parent": null,
+      "kind": "section",
+      "sources": [
+        "src/backend/optimizer/planner.zig",
+        "src/backend/nodes/plannodes.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "9.1",
+      "title": "Plan Nodes",
+      "file": "9-Query-Planner/9.1-Plan-Nodes.md",
+      "parent": "9",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/nodes/plannodes.zig",
+        "src/backend/optimizer/planner.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "9.2",
+      "title": "Selectivity Estimation and Path Generation",
+      "file": "9-Query-Planner/9.2-Selectivity-Estimation-and-Path-Generation.md",
+      "parent": "9",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/optimizer/planner.zig",
+        "src/backend/nodes/plannodes.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "9.3",
+      "title": "Plan Creation and EXPLAIN",
+      "file": "9-Query-Planner/9.3-Plan-Creation-and-EXPLAIN.md",
+      "parent": "9",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/optimizer/planner.zig",
+        "src/backend/nodes/plannodes.zig"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "10",
+      "title": "Executor",
+      "file": "10-Executor.md",
+      "parent": null,
+      "kind": "section",
+      "sources": [
+        "src/backend/executor/executor.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "10.1",
+      "title": "Executor Plans, Slots and Environment",
+      "file": "10-Executor/10.1-Executor-Plans-Slots-and-Environment.md",
+      "parent": "10",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/executor/executor.zig",
+        "src/backend/utils/adt/datum.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "10.2",
+      "title": "Expression Evaluation",
+      "file": "10-Executor/10.2-Expression-Evaluation.md",
+      "parent": "10",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/executor/executor.zig",
+        "src/backend/utils/adt/types.zig",
+        "src/backend/utils/adt/datum.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "10.3",
+      "title": "Plan Node Execution",
+      "file": "10-Executor/10.3-Plan-Node-Execution.md",
+      "parent": "10",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/executor/executor.zig",
+        "src/backend/access/heap/heapam.zig",
+        "src/backend/access/nbtree/nbtree.zig"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "10.4",
+      "title": "ModifyTable and EvalPlanQual",
+      "file": "10-Executor/10.4-ModifyTable-and-EvalPlanQual.md",
+      "parent": "10",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/executor/executor.zig",
+        "src/backend/access/heap/heapam.zig",
+        "src/backend/access/nbtree/nbtree.zig",
+        "src/backend/access/transam/xact.zig"
+      ],
+      "diagrams": [
+        "sequence"
+      ]
+    },
+    {
+      "id": "11",
+      "title": "Storage Layer",
+      "file": "11-Storage-Layer.md",
+      "parent": null,
+      "kind": "section",
+      "sources": [
+        "src/backend/storage/page/bufpage.zig",
+        "src/backend/storage/smgr/smgr.zig",
+        "src/backend/storage/buffer/bufmgr.zig",
+        "src/backend/storage/lmgr/lwlock.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "11.1",
+      "title": "Page Layout and Checksums",
+      "file": "11-Storage-Layer/11.1-Page-Layout-and-Checksums.md",
+      "parent": "11",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/storage/page/bufpage.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "11.2",
+      "title": "Storage Manager",
+      "file": "11-Storage-Layer/11.2-Storage-Manager.md",
+      "parent": "11",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/storage/smgr/smgr.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "11.3",
+      "title": "Buffer Manager",
+      "file": "11-Storage-Layer/11.3-Buffer-Manager.md",
+      "parent": "11",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/storage/buffer/bufmgr.zig",
+        "src/backend/storage/smgr/smgr.zig",
+        "src/backend/storage/lmgr/lwlock.zig"
+      ],
+      "diagrams": [
+        "sequence",
+        "flowchart"
+      ]
+    },
+    {
+      "id": "11.4",
+      "title": "Locks, Condition Variables and Latches",
+      "file": "11-Storage-Layer/11.4-Locks-Condition-Variables-and-Latches.md",
+      "parent": "11",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/storage/lmgr/lwlock.zig"
+      ],
+      "diagrams": [
+        "sequence"
+      ]
+    },
+    {
+      "id": "12",
+      "title": "Heap Access Method",
+      "file": "12-Heap-Access-Method.md",
+      "parent": null,
+      "kind": "section",
+      "sources": [
+        "src/backend/access/heap/heapam.zig",
+        "src/backend/access/heap/vacuum.zig",
+        "src/backend/access/heap/visibilitymap.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "12.1",
+      "title": "Heap Tuple Format",
+      "file": "12-Heap-Access-Method/12.1-Heap-Tuple-Format.md",
+      "parent": "12",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/access/heap/heapam.zig",
+        "src/backend/storage/page/bufpage.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "12.2",
+      "title": "Tuple Visibility",
+      "file": "12-Heap-Access-Method/12.2-Tuple-Visibility.md",
+      "parent": "12",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/access/heap/heapam.zig",
+        "src/backend/access/transam/xid.zig",
+        "src/backend/access/transam/clog.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "12.3",
+      "title": "Relation Handles and Free Space Map",
+      "file": "12-Heap-Access-Method/12.3-Relation-Handles-and-Free-Space-Map.md",
+      "parent": "12",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/access/heap/heapam.zig",
+        "src/backend/storage/buffer/bufmgr.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "12.4",
+      "title": "Insert, Update, Delete and Row Locking",
+      "file": "12-Heap-Access-Method/12.4-Insert-Update-Delete-and-Row-Locking.md",
+      "parent": "12",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/access/heap/heapam.zig",
+        "src/backend/access/transam/xlog.zig"
+      ],
+      "diagrams": [
+        "sequence"
+      ]
+    },
+    {
+      "id": "12.5",
+      "title": "Sequential Scan",
+      "file": "12-Heap-Access-Method/12.5-Sequential-Scan.md",
+      "parent": "12",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/access/heap/heapam.zig"
+      ],
+      "diagrams": [
+        "sequence"
+      ]
+    },
+    {
+      "id": "12.6",
+      "title": "HOT Pruning",
+      "file": "12-Heap-Access-Method/12.6-HOT-Pruning.md",
+      "parent": "12",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/access/heap/heapam.zig",
+        "src/backend/storage/page/bufpage.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "12.7",
+      "title": "Vacuum, Analyze and Visibility Map",
+      "file": "12-Heap-Access-Method/12.7-Vacuum-Analyze-and-Visibility-Map.md",
+      "parent": "12",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/access/heap/vacuum.zig",
+        "src/backend/access/heap/visibilitymap.zig",
+        "src/backend/access/heap/heapam.zig",
+        "src/backend/access/nbtree/nbtree.zig"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "13",
+      "title": "B-Tree Indexes",
+      "file": "13-B-Tree-Indexes.md",
+      "parent": null,
+      "kind": "section",
+      "sources": [
+        "src/backend/access/nbtree/nbtree.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "13.1",
+      "title": "B-Tree Page and Tuple Format",
+      "file": "13-B-Tree-Indexes/13.1-B-Tree-Page-and-Tuple-Format.md",
+      "parent": "13",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/access/nbtree/nbtree.zig",
+        "src/backend/storage/page/bufpage.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "13.2",
+      "title": "Key Comparison and Search Keys",
+      "file": "13-B-Tree-Indexes/13.2-Key-Comparison-and-Search-Keys.md",
+      "parent": "13",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/access/nbtree/nbtree.zig",
+        "src/backend/utils/adt/types.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "13.3",
+      "title": "Insertion and Page Splits",
+      "file": "13-B-Tree-Indexes/13.3-Insertion-and-Page-Splits.md",
+      "parent": "13",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/access/nbtree/nbtree.zig",
+        "src/backend/access/transam/xlog.zig"
+      ],
+      "diagrams": [
+        "sequence",
+        "flowchart"
+      ]
+    },
+    {
+      "id": "13.4",
+      "title": "Index Scans",
+      "file": "13-B-Tree-Indexes/13.4-Index-Scans.md",
+      "parent": "13",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/access/nbtree/nbtree.zig"
+      ],
+      "diagrams": [
+        "sequence"
+      ]
+    },
+    {
+      "id": "13.5",
+      "title": "Index Build and Bulk Delete",
+      "file": "13-B-Tree-Indexes/13.5-Index-Build-and-Bulk-Delete.md",
+      "parent": "13",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/access/nbtree/nbtree.zig",
+        "src/backend/commands/ddl.zig",
+        "src/backend/access/heap/vacuum.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "14",
+      "title": "Transactions",
+      "file": "14-Transactions.md",
+      "parent": null,
+      "kind": "section",
+      "sources": [
+        "src/backend/access/transam/xid.zig",
+        "src/backend/access/transam/clog.zig",
+        "src/backend/access/transam/xact.zig",
+        "src/backend/access/transam/xact_record.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "14.1",
+      "title": "Transaction IDs and Snapshots",
+      "file": "14-Transactions/14.1-Transaction-IDs-and-Snapshots.md",
+      "parent": "14",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/access/transam/xid.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "14.2",
+      "title": "Commit Log (CLOG)",
+      "file": "14-Transactions/14.2-Commit-Log-CLOG.md",
+      "parent": "14",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/access/transam/clog.zig",
+        "src/backend/access/transam/xid.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "14.3",
+      "title": "Transaction Manager and Lock Waits",
+      "file": "14-Transactions/14.3-Transaction-Manager-and-Lock-Waits.md",
+      "parent": "14",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/access/transam/xact.zig",
+        "src/backend/access/transam/xact_record.zig",
+        "src/backend/access/transam/xid.zig",
+        "src/backend/access/transam/clog.zig"
+      ],
+      "diagrams": [
+        "sequence",
+        "flowchart"
+      ]
+    },
+    {
+      "id": "15",
+      "title": "Write-Ahead Log and Recovery",
+      "file": "15-Write-Ahead-Log-and-Recovery.md",
+      "parent": null,
+      "kind": "section",
+      "sources": [
+        "src/backend/access/transam/xlog.zig",
+        "src/backend/access/transam/control.zig",
+        "src/backend/access/transam/redo.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "15.1",
+      "title": "WAL Record Format and Assembly",
+      "file": "15-Write-Ahead-Log-and-Recovery/15.1-WAL-Record-Format-and-Assembly.md",
+      "parent": "15",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/access/transam/xlog.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "15.2",
+      "title": "WAL Writer and Group Commit",
+      "file": "15-Write-Ahead-Log-and-Recovery/15.2-WAL-Writer-and-Group-Commit.md",
+      "parent": "15",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/access/transam/xlog.zig",
+        "src/backend/postmaster/checkpointer.zig"
+      ],
+      "diagrams": [
+        "sequence"
+      ]
+    },
+    {
+      "id": "15.3",
+      "title": "WAL Reader",
+      "file": "15-Write-Ahead-Log-and-Recovery/15.3-WAL-Reader.md",
+      "parent": "15",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/access/transam/xlog.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "15.4",
+      "title": "Control File",
+      "file": "15-Write-Ahead-Log-and-Recovery/15.4-Control-File.md",
+      "parent": "15",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/access/transam/control.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "15.5",
+      "title": "Crash Recovery Sequence",
+      "file": "15-Write-Ahead-Log-and-Recovery/15.5-Crash-Recovery-Sequence.md",
+      "parent": "15",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/access/transam/redo.zig",
+        "src/backend/access/transam/control.zig",
+        "src/backend/access/transam/xlog.zig"
+      ],
+      "diagrams": [
+        "sequence",
+        "flowchart"
+      ]
+    },
+    {
+      "id": "15.6",
+      "title": "Heap and B-Tree Redo",
+      "file": "15-Write-Ahead-Log-and-Recovery/15.6-Heap-and-B-Tree-Redo.md",
+      "parent": "15",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/access/transam/redo.zig",
+        "src/backend/access/heap/heapam.zig",
+        "src/backend/access/nbtree/nbtree.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "16",
+      "title": "Catalog",
+      "file": "16-Catalog.md",
+      "parent": null,
+      "kind": "section",
+      "sources": [
+        "src/backend/catalog/catalog.zig",
+        "src/backend/catalog/bootstrap.zig",
+        "src/backend/catalog/catalog_access.zig",
+        "src/backend/utils/cache/relcache.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "16.1",
+      "title": "Catalog Definitions and Seed Data",
+      "file": "16-Catalog/16.1-Catalog-Definitions-and-Seed-Data.md",
+      "parent": "16",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/catalog/catalog.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "16.2",
+      "title": "Cluster Bootstrap",
+      "file": "16-Catalog/16.2-Cluster-Bootstrap.md",
+      "parent": "16",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/catalog/bootstrap.zig",
+        "src/backend/catalog/catalog.zig",
+        "src/main.zig"
+      ],
+      "diagrams": [
+        "sequence"
+      ]
+    },
+    {
+      "id": "16.3",
+      "title": "Catalog Access and Database Sessions",
+      "file": "16-Catalog/16.3-Catalog-Access-and-Database-Sessions.md",
+      "parent": "16",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/catalog/catalog_access.zig",
+        "src/backend/utils/cache/relcache.zig"
+      ],
+      "diagrams": [
+        "sequence",
+        "flowchart"
+      ]
+    },
+    {
+      "id": "16.4",
+      "title": "Relation Cache and Invalidation",
+      "file": "16-Catalog/16.4-Relation-Cache-and-Invalidation.md",
+      "parent": "16",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/utils/cache/relcache.zig"
+      ],
+      "diagrams": [
+        "sequence"
+      ]
+    },
+    {
+      "id": "17",
+      "title": "DDL Commands",
+      "file": "17-DDL-Commands.md",
+      "parent": null,
+      "kind": "section",
+      "sources": [
+        "src/backend/commands/ddl.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "17.1",
+      "title": "CREATE TABLE",
+      "file": "17-DDL-Commands/17.1-CREATE-TABLE.md",
+      "parent": "17",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/commands/ddl.zig",
+        "src/backend/catalog/catalog_access.zig"
+      ],
+      "diagrams": [
+        "sequence"
+      ]
+    },
+    {
+      "id": "17.2",
+      "title": "CREATE INDEX and ADD PRIMARY KEY",
+      "file": "17-DDL-Commands/17.2-CREATE-INDEX-and-ADD-PRIMARY-KEY.md",
+      "parent": "17",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/commands/ddl.zig",
+        "src/backend/access/nbtree/nbtree.zig"
+      ],
+      "diagrams": [
+        "sequence"
+      ]
+    },
+    {
+      "id": "17.3",
+      "title": "DROP, CREATE DATABASE, TRUNCATE and VACUUM",
+      "file": "17-DDL-Commands/17.3-DROP-CREATE-DATABASE-TRUNCATE-and-VACUUM.md",
+      "parent": "17",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/commands/ddl.zig",
+        "src/backend/access/heap/vacuum.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "18",
+      "title": "Background Workers",
+      "file": "18-Background-Workers.md",
+      "parent": null,
+      "kind": "section",
+      "sources": [
+        "src/backend/postmaster/checkpointer.zig",
+        "src/backend/postmaster/autovacuum.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "18.1",
+      "title": "Checkpointer, Background Writer and WAL Writer",
+      "file": "18-Background-Workers/18.1-Checkpointer-Background-Writer-and-WAL-Writer.md",
+      "parent": "18",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/postmaster/checkpointer.zig",
+        "src/backend/storage/buffer/bufmgr.zig",
+        "src/backend/access/transam/xlog.zig"
+      ],
+      "diagrams": [
+        "sequence"
+      ]
+    },
+    {
+      "id": "18.2",
+      "title": "Autovacuum-Lite",
+      "file": "18-Background-Workers/18.2-Autovacuum-Lite.md",
+      "parent": "18",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/postmaster/autovacuum.zig",
+        "src/backend/access/heap/vacuum.zig"
+      ],
+      "diagrams": [
+        "sequence"
+      ]
+    },
+    {
+      "id": "19",
+      "title": "Runtime Infrastructure",
+      "file": "19-Runtime-Infrastructure.md",
+      "parent": null,
+      "kind": "section",
+      "sources": [
+        "src/backend/utils/adt/datum.zig",
+        "src/backend/utils/adt/types.zig",
+        "src/backend/utils/error/elog.zig",
+        "src/backend/utils/mmgr/memory_context.zig",
+        "src/backend/utils/misc/guc.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "19.1",
+      "title": "Datum Value Carrier",
+      "file": "19-Runtime-Infrastructure/19.1-Datum-Value-Carrier.md",
+      "parent": "19",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/utils/adt/datum.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "19.2",
+      "title": "Type Registry and I/O Functions",
+      "file": "19-Runtime-Infrastructure/19.2-Type-Registry-and-IO-Functions.md",
+      "parent": "19",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/utils/adt/types.zig",
+        "src/backend/utils/adt/datum.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "19.3",
+      "title": "Error Reporting",
+      "file": "19-Runtime-Infrastructure/19.3-Error-Reporting.md",
+      "parent": "19",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/utils/error/elog.zig"
+      ],
+      "diagrams": [
+        "sequence"
+      ]
+    },
+    {
+      "id": "19.4",
+      "title": "Memory Contexts",
+      "file": "19-Runtime-Infrastructure/19.4-Memory-Contexts.md",
+      "parent": "19",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/utils/mmgr/memory_context.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "19.5",
+      "title": "Configuration Parameters (GUC)",
+      "file": "19-Runtime-Infrastructure/19.5-Configuration-Parameters-GUC.md",
+      "parent": "19",
+      "kind": "leaf",
+      "sources": [
+        "src/backend/utils/misc/guc.zig"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "20",
+      "title": "Concurrency and Threading Model",
+      "file": "20-Concurrency-and-Threading-Model.md",
+      "parent": null,
+      "kind": "leaf",
+      "sources": [
+        "src/backend/storage/lmgr/lwlock.zig",
+        "src/backend/postmaster/postmaster.zig",
+        "src/backend/tcop/backend.zig",
+        "src/backend/access/transam/xact.zig",
+        "src/backend/access/transam/xid.zig",
+        "src/backend/storage/buffer/bufmgr.zig",
+        "src/backend/postmaster/checkpointer.zig",
+        "src/backend/utils/cache/relcache.zig"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "21",
+      "title": "Glossary",
+      "file": "21-Glossary.md",
+      "parent": null,
+      "kind": "leaf",
+      "sources": [
+        "src/backend/access/heap/heapam.zig",
+        "src/backend/access/nbtree/nbtree.zig",
+        "src/backend/access/transam/xact.zig",
+        "src/backend/access/transam/xlog.zig"
+      ],
+      "diagrams": []
+    }
+  ]
+}

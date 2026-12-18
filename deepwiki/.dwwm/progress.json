@@ -1,0 +1,508 @@
+{
+  "pages": [
+    {
+      "id": "1",
+      "file": "1-Overview.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "2",
+      "file": "2-Build-System.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "3",
+      "file": "3-Server-Entry-Point-and-Startup.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "4",
+      "file": "4-Query-Lifecycle.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "5",
+      "file": "5-Connection-Handling-and-Wire-Protocol.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "6",
+      "file": "6-Query-Coordination.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "7",
+      "file": "7-Parser.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "8",
+      "file": "8-Semantic-Analysis.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "9",
+      "file": "9-Query-Planner.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "10",
+      "file": "10-Executor.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "11",
+      "file": "11-Storage-Layer.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "12",
+      "file": "12-Heap-Access-Method.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "13",
+      "file": "13-B-Tree-Indexes.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "14",
+      "file": "14-Transactions.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "15",
+      "file": "15-Write-Ahead-Log-and-Recovery.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "16",
+      "file": "16-Catalog.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "17",
+      "file": "17-DDL-Commands.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "18",
+      "file": "18-Background-Workers.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "19",
+      "file": "19-Runtime-Infrastructure.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "20",
+      "file": "20-Concurrency-and-Threading-Model.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "21",
+      "file": "21-Glossary.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "5.1",
+      "file": "5-Connection-Handling-and-Wire-Protocol/5.1-Postmaster-and-Backend-Threads.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "5.2",
+      "file": "5-Connection-Handling-and-Wire-Protocol/5.2-Wire-Protocol-Codec-and-Socket-IO.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "5.3",
+      "file": "5-Connection-Handling-and-Wire-Protocol/5.3-Backend-Startup-and-Authentication.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "5.4",
+      "file": "5-Connection-Handling-and-Wire-Protocol/5.4-Message-Dispatch-Loop.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "6.1",
+      "file": "6-Query-Coordination/6.1-Session-and-Query-Execution.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "6.2",
+      "file": "6-Query-Coordination/6.2-Catalog-Adapter-and-Planner-Input.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "6.3",
+      "file": "6-Query-Coordination/6.3-Executor-Plan-Conversion.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "6.4",
+      "file": "6-Query-Coordination/6.4-Utility-Commands-and-COPY.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "7.1",
+      "file": "7-Parser/7.1-Lexer.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "7.2",
+      "file": "7-Parser/7.2-Grammar.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "7.3",
+      "file": "7-Parser/7.3-Raw-Parse-Tree-and-Parser-Interface.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "8.1",
+      "file": "8-Semantic-Analysis/8.1-Analyzed-Query-Tree-and-Analyzer-Interface.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "8.2",
+      "file": "8-Semantic-Analysis/8.2-Type-Coercion-and-Parameters.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "8.3",
+      "file": "8-Semantic-Analysis/8.3-FROM-Clause-and-Column-Resolution.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "8.4",
+      "file": "8-Semantic-Analysis/8.4-Expressions-Operators-and-Functions.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "8.5",
+      "file": "8-Semantic-Analysis/8.5-SELECT-Analysis.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "8.6",
+      "file": "8-Semantic-Analysis/8.6-DML-and-DDL-Statement-Analysis.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "9.1",
+      "file": "9-Query-Planner/9.1-Plan-Nodes.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "9.2",
+      "file": "9-Query-Planner/9.2-Selectivity-Estimation-and-Path-Generation.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "9.3",
+      "file": "9-Query-Planner/9.3-Plan-Creation-and-EXPLAIN.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "10.1",
+      "file": "10-Executor/10.1-Executor-Plans-Slots-and-Environment.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "10.2",
+      "file": "10-Executor/10.2-Expression-Evaluation.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "10.3",
+      "file": "10-Executor/10.3-Plan-Node-Execution.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "10.4",
+      "file": "10-Executor/10.4-ModifyTable-and-EvalPlanQual.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "11.1",
+      "file": "11-Storage-Layer/11.1-Page-Layout-and-Checksums.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "11.2",
+      "file": "11-Storage-Layer/11.2-Storage-Manager.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "11.3",
+      "file": "11-Storage-Layer/11.3-Buffer-Manager.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "11.4",
+      "file": "11-Storage-Layer/11.4-Locks-Condition-Variables-and-Latches.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "12.1",
+      "file": "12-Heap-Access-Method/12.1-Heap-Tuple-Format.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "12.2",
+      "file": "12-Heap-Access-Method/12.2-Tuple-Visibility.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "12.3",
+      "file": "12-Heap-Access-Method/12.3-Relation-Handles-and-Free-Space-Map.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "12.4",
+      "file": "12-Heap-Access-Method/12.4-Insert-Update-Delete-and-Row-Locking.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "12.5",
+      "file": "12-Heap-Access-Method/12.5-Sequential-Scan.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "12.6",
+      "file": "12-Heap-Access-Method/12.6-HOT-Pruning.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "12.7",
+      "file": "12-Heap-Access-Method/12.7-Vacuum-Analyze-and-Visibility-Map.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "13.1",
+      "file": "13-B-Tree-Indexes/13.1-B-Tree-Page-and-Tuple-Format.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "13.2",
+      "file": "13-B-Tree-Indexes/13.2-Key-Comparison-and-Search-Keys.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "13.3",
+      "file": "13-B-Tree-Indexes/13.3-Insertion-and-Page-Splits.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "13.4",
+      "file": "13-B-Tree-Indexes/13.4-Index-Scans.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "13.5",
+      "file": "13-B-Tree-Indexes/13.5-Index-Build-and-Bulk-Delete.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "14.1",
+      "file": "14-Transactions/14.1-Transaction-IDs-and-Snapshots.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "14.2",
+      "file": "14-Transactions/14.2-Commit-Log-CLOG.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "14.3",
+      "file": "14-Transactions/14.3-Transaction-Manager-and-Lock-Waits.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "15.1",
+      "file": "15-Write-Ahead-Log-and-Recovery/15.1-WAL-Record-Format-and-Assembly.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "15.2",
+      "file": "15-Write-Ahead-Log-and-Recovery/15.2-WAL-Writer-and-Group-Commit.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "15.3",
+      "file": "15-Write-Ahead-Log-and-Recovery/15.3-WAL-Reader.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "15.4",
+      "file": "15-Write-Ahead-Log-and-Recovery/15.4-Control-File.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "15.5",
+      "file": "15-Write-Ahead-Log-and-Recovery/15.5-Crash-Recovery-Sequence.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "15.6",
+      "file": "15-Write-Ahead-Log-and-Recovery/15.6-Heap-and-B-Tree-Redo.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "16.1",
+      "file": "16-Catalog/16.1-Catalog-Definitions-and-Seed-Data.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "16.2",
+      "file": "16-Catalog/16.2-Cluster-Bootstrap.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "16.3",
+      "file": "16-Catalog/16.3-Catalog-Access-and-Database-Sessions.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "16.4",
+      "file": "16-Catalog/16.4-Relation-Cache-and-Invalidation.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "17.1",
+      "file": "17-DDL-Commands/17.1-CREATE-TABLE.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "17.2",
+      "file": "17-DDL-Commands/17.2-CREATE-INDEX-and-ADD-PRIMARY-KEY.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "17.3",
+      "file": "17-DDL-Commands/17.3-DROP-CREATE-DATABASE-TRUNCATE-and-VACUUM.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "18.1",
+      "file": "18-Background-Workers/18.1-Checkpointer-Background-Writer-and-WAL-Writer.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "18.2",
+      "file": "18-Background-Workers/18.2-Autovacuum-Lite.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "19.1",
+      "file": "19-Runtime-Infrastructure/19.1-Datum-Value-Carrier.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "19.2",
+      "file": "19-Runtime-Infrastructure/19.2-Type-Registry-and-IO-Functions.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "19.3",
+      "file": "19-Runtime-Infrastructure/19.3-Error-Reporting.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "19.4",
+      "file": "19-Runtime-Infrastructure/19.4-Memory-Contexts.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "19.5",
+      "file": "19-Runtime-Infrastructure/19.5-Configuration-Parameters-GUC.md",
+      "status": "done",
+      "attempts": 1
+    }
+  ]
+}
