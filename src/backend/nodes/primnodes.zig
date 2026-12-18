@@ -90,6 +90,10 @@ pub const OpExpr = struct {
         not_like,
         ilike,
         not_ilike,
+        regex_match, // ~
+        regex_not_match, // !~
+        regex_imatch, // ~*
+        regex_not_imatch, // !~*
         unary_minus,
         unary_plus,
     };

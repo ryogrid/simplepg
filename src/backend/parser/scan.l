@@ -113,6 +113,7 @@ static const struct Keyword keywords[] = {
 	{ "character", CHARACTER },
 	{ "check", CHECK },
 	{ "coalesce", COALESCE },
+	{ "collate", COLLATE },
 	{ "column", COLUMN },
 	{ "commit", COMMIT },
 	{ "committed", COMMITTED },
@@ -207,6 +208,7 @@ static const struct Keyword keywords[] = {
 	{ "oids", OIDS },
 	{ "on", ON },
 	{ "only", ONLY },
+	{ "operator", OPERATOR },
 	{ "or", OR },
 	{ "order", ORDER },
 	{ "outer", OUTER },
@@ -597,6 +599,19 @@ dolq_cont	[A-Za-z0-9_\200-\377]
 "<>"				{ return NOT_EQUALS; }
 "!="				{ return NOT_EQUALS; }
 "::"				{ return TYPECAST; }
+	/* Regex match and LIKE-pattern operators (PostgreSQL Op tokens). */
+"!~~*" |
+"~~*" |
+"!~~" |
+"~~" |
+"!~*" |
+"~*" |
+"!~" |
+"~" {
+					yylval->str = sp_arena_strdup(yyextra->ctx,
+												  yytext, yyleng);
+					return Op;
+				}
 "||"				{
 						yylval->str = sp_arena_strdup(yyextra->ctx,
 													  "||", 2);

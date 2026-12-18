@@ -35,6 +35,9 @@ pub const BPCHAROID: Oid = 1042;
 pub const VARCHAROID: Oid = 1043;
 pub const TIMESTAMPOID: Oid = 1114;
 pub const TIMESTAMPTZOID: Oid = 1184;
+pub const REGPROCOID: Oid = 24;
+pub const REGCLASSOID: Oid = 2205;
+pub const REGTYPEOID: Oid = 2206;
 
 pub const registry = [_]TypeInfo{
     .{ .oid = BOOLOID, .name = "bool", .typlen = 1, .typbyval = true, .typalign = 'c' },
@@ -51,7 +54,118 @@ pub const registry = [_]TypeInfo{
     .{ .oid = VARCHAROID, .name = "varchar", .typlen = -1, .typbyval = false, .typalign = 'i' },
     .{ .oid = TIMESTAMPOID, .name = "timestamp", .typlen = 8, .typbyval = true, .typalign = 'd' },
     .{ .oid = TIMESTAMPTZOID, .name = "timestamptz", .typlen = 8, .typbyval = true, .typalign = 'd' },
+    // OID-alias types: stored as a plain OID; name resolution on input
+    // and name rendering on output need catalog access and live in the
+    // analyzer / executor / wire layers (regclassin/regclassout port).
+    .{ .oid = REGPROCOID, .name = "regproc", .typlen = 4, .typbyval = true, .typalign = 'i' },
+    .{ .oid = REGCLASSOID, .name = "regclass", .typlen = 4, .typbyval = true, .typalign = 'i' },
+    .{ .oid = REGTYPEOID, .name = "regtype", .typlen = 4, .typbyval = true, .typalign = 'i' },
 };
+
+pub fn isRegOidType(oid: Oid) bool {
+    return oid == REGCLASSOID or oid == REGPROCOID or oid == REGTYPEOID;
+}
+
+/// format_type(oid, typmod) for the compiled-in type set (format_type.c
+/// port, reduced): PostgreSQL display spelling plus typmod decoration.
+/// Returns null for OIDs outside the registry (caller renders NULL;
+/// user rowtypes are a documented gap). typmod -1 = undecorated.
+pub fn formatTypeName(buf: []u8, oid: Oid, typmod: i32) ?[]const u8 {
+    if (lookup(oid) == null) return null;
+    const base = pgDisplayName(oid);
+    if (typmod >= 0) {
+        switch (oid) {
+            VARCHAROID, BPCHAROID => return std.fmt.bufPrint(buf, "{s}({d})", .{ base, typmod - 4 }) catch null,
+            TIMESTAMPOID, TIMESTAMPTZOID => {
+                // format_type prints timestamp(p) without/with time zone.
+                const stem = if (oid == TIMESTAMPOID) "timestamp" else "timestamp";
+                const zone = if (oid == TIMESTAMPOID) "without time zone" else "with time zone";
+                return std.fmt.bufPrint(buf, "{s}({d}) {s}", .{ stem, typmod, zone }) catch null;
+            },
+            else => {},
+        }
+    }
+    if (base.len > buf.len) return null;
+    @memcpy(buf[0..base.len], base);
+    return buf[0..base.len];
+}
+
+/// A possibly schema-qualified object name as written in regclass /
+/// regtype / regproc input (PostgreSQL stringToQualifiedNameList).
+pub const QualifiedName = struct {
+    schema: ?[]const u8,
+    name: []const u8,
+};
+
+/// Parse reg* input syntax: `name`, `schema.name`, either part optionally
+/// double-quoted ("" escapes a quote, case preserved); unquoted parts
+/// fold to lower case. Surrounding whitespace is ignored. Parts are
+/// written into `buf` (must hold the input). More than two parts, empty
+/// parts, or stray quotes are InvalidInputSyntax, as in PostgreSQL
+/// (which reports them as syntax errors in the name; the caller maps
+/// the SQLSTATE).
+pub fn parseQualifiedName(buf: []u8, s0: []const u8) TypeError!QualifiedName {
+    const s = std.mem.trim(u8, s0, " \t\n\r");
+    if (s.len == 0 or s.len > buf.len) return error.InvalidInputSyntax;
+    var parts: [2][]const u8 = undefined;
+    var nparts: usize = 0;
+    var out: usize = 0;
+    var i: usize = 0;
+    while (true) {
+        if (nparts >= 2) return error.InvalidInputSyntax;
+        while (i < s.len and s[i] == ' ') i += 1;
+        const start = out;
+        if (i < s.len and s[i] == '"') {
+            i += 1;
+            var closed = false;
+            while (i < s.len) {
+                if (s[i] == '"') {
+                    if (i + 1 < s.len and s[i + 1] == '"') {
+                        buf[out] = '"';
+                        out += 1;
+                        i += 2;
+                    } else {
+                        closed = true;
+                        i += 1;
+                        break;
+                    }
+                } else {
+                    buf[out] = s[i];
+                    out += 1;
+                    i += 1;
+                }
+            }
+            if (!closed) return error.InvalidInputSyntax;
+        } else {
+            while (i < s.len and s[i] != '.') {
+                const c = s[i];
+                if (c == '"' or c == ' ' or c == '\t') break;
+                buf[out] = std.ascii.toLower(c);
+                out += 1;
+                i += 1;
+            }
+        }
+        if (out == start) return error.InvalidInputSyntax;
+        parts[nparts] = buf[start..out];
+        nparts += 1;
+        while (i < s.len and s[i] == ' ') i += 1;
+        if (i >= s.len) break;
+        if (s[i] != '.') return error.InvalidInputSyntax;
+        i += 1;
+        if (i >= s.len) return error.InvalidInputSyntax;
+    }
+    if (nparts == 1) return .{ .schema = null, .name = parts[0] };
+    return .{ .schema = parts[0], .name = parts[1] };
+}
+
+/// True when reg* input is a plain unsigned OID literal (PostgreSQL
+/// accepts a numeric string as the OID itself).
+pub fn regOidLiteral(s0: []const u8) ?Oid {
+    const s = std.mem.trim(u8, s0, " \t\n\r");
+    if (s.len == 0) return null;
+    for (s) |c| if (!std.ascii.isDigit(c)) return null;
+    return oidIn(s) catch null;
+}
 
 pub fn lookup(oid: Oid) ?TypeInfo {
     for (registry) |t| if (t.oid == oid) return t;
@@ -552,7 +666,10 @@ pub fn timestampOut(buf: []u8, v: i64, with_tz: bool) []const u8 {
 
 // ---------------------------------------------------------------- generic IO
 
-/// typinput dispatch. `buf` backs bytes results (text/varchar/bpchar/name).
+/// typinput dispatch. `buf` backs bytes results (text/varchar/bpchar/name)
+/// and must be at least max(s.len, typmod-4) when typmod > 4: bpchar
+/// input pads short values to the declared length, and an undersized
+/// buf surfaces as a spurious StringTooLong.
 pub fn input(oid: Oid, s: []const u8, typmod: i32, buf: []u8) TypeError!Datum {
     return switch (oid) {
         BOOLOID => Datum.fromBool(try boolIn(s)),
@@ -569,7 +686,7 @@ pub fn input(oid: Oid, s: []const u8, typmod: i32, buf: []u8) TypeError!Datum {
         INT2OID => Datum.fromInt(try int2In(s)),
         INT4OID => Datum.fromInt(try int4In(s)),
         INT8OID => Datum.fromInt(try int8In(s)),
-        OIDOID => Datum.fromInt(try oidIn(s)),
+        OIDOID, REGPROCOID, REGCLASSOID, REGTYPEOID => Datum.fromInt(try oidIn(s)),
         FLOAT4OID => Datum.fromFloat(try float4In(s)),
         FLOAT8OID => Datum.fromFloat(try float8In(s)),
         TEXTOID => blk: {
@@ -590,9 +707,10 @@ pub fn output(oid: Oid, d: Datum, buf: []u8) TypeError![]const u8 {
     if (d.isNull()) return "";
     return switch (oid) {
         BOOLOID => boolOut(d.asBool()),
-        CHAROID, NAMEOID, TEXTOID, VARCHAROID => d.asBytes(),
+        CHAROID => std.mem.sliceTo(d.asBytes(), 0),
+        NAMEOID, TEXTOID, VARCHAROID => d.asBytes(),
         BPCHAROID => bpcharOut(d.asBytes()),
-        INT2OID, INT4OID, INT8OID, OIDOID => intOut(buf, d.asInt()),
+        INT2OID, INT4OID, INT8OID, OIDOID, REGPROCOID, REGCLASSOID, REGTYPEOID => intOut(buf, d.asInt()),
         FLOAT4OID => float4Out(buf, @floatCast(d.asFloat())),
         FLOAT8OID => float8Out(buf, d.asFloat()),
         TIMESTAMPOID => timestampOut(buf, d.asTimestamp(), false),
@@ -714,4 +832,32 @@ test "generic input/output dispatch" {
         "invalid input syntax for type integer: \"x\"",
         inputErrorMessage(&ebuf, error.InvalidInputSyntax, INT4OID, "x", -1),
     );
+}
+
+test "reg name parsing and format_type" {
+    const t = std.testing;
+    var buf: [128]u8 = undefined;
+    const q1 = try parseQualifiedName(&buf, "pgbench_branches");
+    try t.expect(q1.schema == null);
+    try t.expectEqualStrings("pgbench_branches", q1.name);
+    const q2 = try parseQualifiedName(&buf, "Public.\"My Table\"");
+    try t.expectEqualStrings("public", q2.schema.?);
+    try t.expectEqualStrings("My Table", q2.name);
+    const q3 = try parseQualifiedName(&buf, "\"a\"\"b\"");
+    try t.expectEqualStrings("a\"b", q3.name);
+    try t.expectError(error.InvalidInputSyntax, parseQualifiedName(&buf, "a.b.c"));
+    try t.expectError(error.InvalidInputSyntax, parseQualifiedName(&buf, ""));
+    try t.expectError(error.InvalidInputSyntax, parseQualifiedName(&buf, "\"unterminated"));
+    try t.expectEqual(@as(?Oid, 16384), regOidLiteral(" 16384 "));
+    try t.expect(regOidLiteral("12x") == null);
+    var fbuf: [128]u8 = undefined;
+    try t.expectEqualStrings("integer", formatTypeName(&fbuf, INT4OID, -1).?);
+    try t.expectEqualStrings("character varying(10)", formatTypeName(&fbuf, VARCHAROID, 14).?);
+    try t.expectEqualStrings("character(88)", formatTypeName(&fbuf, BPCHAROID, 92).?);
+    try t.expectEqualStrings("timestamp(3) without time zone", formatTypeName(&fbuf, TIMESTAMPOID, 3).?);
+    try t.expectEqualStrings("regclass", formatTypeName(&fbuf, REGCLASSOID, -1).?);
+    try t.expect(formatTypeName(&fbuf, 99999, -1) == null);
+    // reg* input/output at this layer is numeric only.
+    const d = try input(REGCLASSOID, "1259", -1, &buf);
+    try t.expectEqualStrings("1259", try output(REGCLASSOID, d, &fbuf));
 }

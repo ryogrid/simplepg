@@ -100,7 +100,7 @@ pub const RelHandle = struct {
 // Expressions
 // ---------------------------------------------------------------------
 
-pub const VarScope = enum { scan, outer, inner };
+pub const VarScope = enum { scan, outer, inner, corr }; // corr = correlated outer-query row (Env.corr_slot)
 pub const Var = struct { scope: VarScope = .scan, attno: u16 };
 
 pub const Op = enum {
@@ -122,6 +122,10 @@ pub const Op = enum {
     not_like,
     ilike,
     not_ilike,
+    regex_match, // ~
+    regex_not_match, // !~
+    regex_imatch, // ~*
+    regex_not_imatch, // !~*
 };
 
 pub const Func = enum {
@@ -141,7 +145,26 @@ pub const Func = enum {
     power,
     now, // transaction timestamp (env-supplied)
     clock_timestamp,
-    pg_typeof, // returns type name text (analyzer supplies arg type)
+    pg_typeof, // returns regtype OID of arg type (analyzer supplies it)
+    chr,
+    ascii,
+    repeat,
+    format_type, // (oid, typmod) -> text
+    pg_get_userbyid, // (oid) -> name
+    obj_description, // (oid, name) -> text, always NULL in v1
+    col_description, // (oid, int) -> text, always NULL in v1
+    pg_table_is_visible,
+    pg_is_other_temp_schema,
+    pg_my_temp_schema,
+    has_privilege, // has_*_privilege stubs: always true (no ACLs in v1)
+    pg_get_expr, // (pg_node_tree, oid[, bool]) -> text, NULL in v1
+    pg_get_indexdef, // (oid[, int, bool]) -> text via resolver
+    pg_get_constraintdef, // (oid[, bool]) -> text via resolver
+    pg_encoding_to_char, // (int) -> text
+    set_config, // (text, text, bool) -> text (no-op GUC set in v1)
+    current_setting, // (text[, bool]) -> text
+    array_to_string, // (text, text) -> text stand-in for aclitem[]
+    pg_is_in_recovery,
 };
 
 pub const BoolOp = enum { and_, or_, not_ };
@@ -345,6 +368,31 @@ pub const Env = struct {
     /// Rows affected by the top ModifyTable / COPY (command tag).
     rows_affected: u64 = 0,
     subplan_depth: u32 = 0,
+    /// Session identity for current_database()/pg_backend_pid() etc.
+    user_name: []const u8 = "postgres",
+    db_name: []const u8 = "postgres",
+    backend_pid: i32 = 0,
+    /// Catalog access for regclass/regtype/regproc casts (the executor
+    /// has no catalog handle of its own; the coordinator wires this).
+    reg_resolver: ?RegResolver = null,
+    /// Correlated-subquery outer row, set by evalSubLink for the
+    /// duration of subplan execution (synchronous pull model, so a
+    /// save/restore slot is sound; nestloop outer/inner slots are a
+    /// different axis and must not be conflated with this).
+    corr_slot: ?*const Slot = null,
+
+    pub const RegResolver = struct {
+        ctx: *anyopaque,
+        /// Resolve reg* input text to an OID; null = does not exist.
+        resolve_fn: *const fn (ctx: *anyopaque, target: Oid, input: []const u8) ?Oid,
+        /// Render a regclass OID as a name (allocated in `alloc`);
+        /// null = unknown OID (rendered numerically, as PostgreSQL).
+        name_fn: *const fn (ctx: *anyopaque, alloc: std.mem.Allocator, oid: Oid) ?[]const u8,
+        /// pg_get_indexdef / pg_get_constraintdef rendering; null =
+        /// unknown object (function returns NULL).
+        indexdef_fn: ?*const fn (ctx: *anyopaque, alloc: std.mem.Allocator, index_oid: Oid) ?[]const u8 = null,
+        constraintdef_fn: ?*const fn (ctx: *anyopaque, alloc: std.mem.Allocator, con_oid: Oid) ?[]const u8 = null,
+    };
 
     fn btEnv(self: *Env) nbtree.Env {
         return .{
@@ -386,7 +434,7 @@ pub fn formatCommandTag(buf: []u8, tag: []const u8, rows: u64) []const u8 {
 // ---------------------------------------------------------------------
 
 fn isIntType(oid: Oid) bool {
-    return oid == types.INT2OID or oid == types.INT4OID or oid == types.INT8OID or oid == types.OIDOID;
+    return oid == types.INT2OID or oid == types.INT4OID or oid == types.INT8OID or oid == types.OIDOID or types.isRegOidType(oid);
 }
 fn isFloatType(oid: Oid) bool {
     return oid == types.FLOAT4OID or oid == types.FLOAT8OID;
@@ -403,7 +451,7 @@ fn intRange(oid: Oid) struct { lo: i64, hi: i64 } {
     return switch (oid) {
         types.INT2OID => .{ .lo = std.math.minInt(i16), .hi = std.math.maxInt(i16) },
         types.INT4OID => .{ .lo = std.math.minInt(i32), .hi = std.math.maxInt(i32) },
-        types.OIDOID => .{ .lo = 0, .hi = std.math.maxInt(u32) },
+        types.OIDOID, types.REGCLASSOID, types.REGPROCOID, types.REGTYPEOID => .{ .lo = 0, .hi = std.math.maxInt(u32) },
         else => .{ .lo = std.math.minInt(i64), .hi = std.math.maxInt(i64) },
     };
 }
@@ -420,6 +468,8 @@ pub fn typeName(oid: Oid) []const u8 {
     return switch (oid) {
         22 => "int2vector",
         24 => "regproc",
+        2205 => "regclass",
+        2206 => "regtype",
         28 => "xid",
         30 => "oidvector",
         else => "unknown",
@@ -447,6 +497,7 @@ pub fn evalExpr(env: *Env, expr: *const Expr, ec: EContext) Error!Datum {
                 .scan => ec.scan,
                 .outer => ec.outer,
                 .inner => ec.inner,
+                .corr => env.corr_slot,
             } orelse return raise(elog.Sqlstate.internal_error, "Var with no slot in scope", .{});
             return slot.get(v.attno);
         },
@@ -477,15 +528,11 @@ pub fn evalExpr(env: *Env, expr: *const Expr, ec: EContext) Error!Datum {
             return Datum.fromBool(r);
         },
         .case_ => |c| {
-            if (c.arg) |arg| {
-                const av = try evalExpr(env, arg, ec);
-                for (c.whens) |w| {
-                    const cv = try evalExpr(env, w.cond, ec);
-                    if (!av.isNull() and !cv.isNull() and
-                        compareDatums(arg.result_type, av, cv) == .eq)
-                        return evalExpr(env, w.result, ec);
-                }
-            } else {
+            // The analyzer already rewrote simple CASE into equality
+            // conditions (transformCase), so whens are boolean in both
+            // forms; c.arg is retained only for shape.
+            {
+                _ = c.arg;
                 for (c.whens) |w| {
                     const cv = try evalExpr(env, w.cond, ec);
                     if (!cv.isNull() and cv.asBool())
@@ -604,6 +651,11 @@ fn evalOp(env: *Env, expr: *const Expr, op: Op, args: []const *const Expr, ec: E
             const m = likeMatch(a.asBytes(), b.asBytes(), insensitive);
             return Datum.fromBool(if (op == .like or op == .ilike) m else !m);
         },
+        .regex_match, .regex_not_match, .regex_imatch, .regex_not_imatch => {
+            const insensitive = op == .regex_imatch or op == .regex_not_imatch;
+            const m = try regexMatch(env, a.asBytes(), b.asBytes(), insensitive);
+            return Datum.fromBool(if (op == .regex_match or op == .regex_imatch) m else !m);
+        },
         .add, .sub, .mul, .div, .mod, .pow => {
             if (isTimestampType(at) and isTimestampType(bt) and op == .sub) {
                 // Deviation: interval type deferred; microseconds int8.
@@ -710,11 +762,57 @@ pub fn likeMatch(str: []const u8, pattern: []const u8, insensitive: bool) bool {
     return p == pattern.len;
 }
 
+// libc POSIX regex (regex.h). @cImport is unavailable in this Zig
+// version, so declare the three entry points directly; regex_t is
+// opaque here with a generously sized, pointer-aligned buffer
+// (glibc's struct re_pattern_buffer is well under 128 bytes).
+const RegexT = extern struct { opaque_bytes: [128]u8 align(8) };
+extern "c" fn regcomp(preg: *RegexT, pattern: [*:0]const u8, cflags: c_int) c_int;
+extern "c" fn regexec(preg: *const RegexT, string: [*:0]const u8, nmatch: usize, pmatch: ?*anyopaque, eflags: c_int) c_int;
+extern "c" fn regfree(preg: *RegexT) void;
+extern "c" fn regerror(errcode: c_int, preg: *const RegexT, errbuf: [*]u8, errbuf_size: usize) usize;
+const REG_EXTENDED: c_int = 1;
+const REG_ICASE: c_int = 2;
+const REG_NOSUB: c_int = 8;
+
+/// POSIX ERE match via libc regcomp/regexec (the ~ operator).
+/// PostgreSQL uses its own Spencer regex engine; libc ERE covers the
+/// pattern shapes psql generates (anchored literals with escapes,
+/// character classes, alternation). Differences: PostgreSQL ARE
+/// extensions (\\d, \\w, non-greedy quantifiers, (?...) constructs)
+/// are not supported and may error or match differently — documented
+/// v1 subset. Invalid patterns raise 2201B, as PostgreSQL does.
+pub fn regexMatch(env: *Env, str: []const u8, pattern: []const u8, insensitive: bool) Error!bool {
+    const pat_z = env.alloc.dupeSentinel(u8, pattern, 0) catch return oom();
+    const str_z = env.alloc.dupeSentinel(u8, str, 0) catch return oom();
+    var re: RegexT = undefined;
+    var flags: c_int = REG_EXTENDED | REG_NOSUB;
+    if (insensitive) flags |= REG_ICASE;
+    const rc = regcomp(&re, pat_z.ptr, flags);
+    if (rc != 0) {
+        var ebuf: [256]u8 = undefined;
+        _ = regerror(rc, &re, &ebuf, ebuf.len);
+        const msg = std.mem.sliceTo(&ebuf, 0);
+        return raise(elog.makeSqlstate("2201B"), "invalid regular expression: {s}", .{msg});
+    }
+    defer regfree(&re);
+    return regexec(&re, str_z.ptr, 0, null, 0) == 0;
+}
+
 /// Text rendering of a value via its type output function.
 pub fn datumToText(env: *Env, d: Datum, type_oid: Oid) Error![]const u8 {
     if (d.isNull()) return "";
     if (isStringType(type_oid)) {
         return if (type_oid == types.BPCHAROID) types.bpcharOut(d.asBytes()) else d.asBytes();
+    }
+    if (type_oid == types.REGCLASSOID) {
+        if (env.reg_resolver) |r| {
+            if (r.name_fn(r.ctx, env.alloc, @intCast(d.asInt()))) |name| return name;
+        }
+    }
+    if (type_oid == types.REGTYPEOID) {
+        const buf = env.alloc.alloc(u8, 128) catch return oom();
+        if (types.formatTypeName(buf, @intCast(d.asInt()), -1)) |name| return name;
     }
     const buf = env.alloc.alloc(u8, 256) catch return oom();
     const out = types.output(type_oid, d, buf) catch
@@ -748,7 +846,9 @@ fn evalFunc(env: *Env, expr: *const Expr, func: Func, args: []const *const Expr,
             const out = std.mem.concat(env.alloc, u8, parts.items) catch return oom();
             return Datum.fromBytes(out);
         },
-        .pg_typeof => return Datum.fromBytes(typeName(args[0].result_type)),
+        .pg_typeof => return Datum.fromInt(args[0].result_type),
+        .pg_my_temp_schema => return Datum.fromInt(0),
+        .pg_is_in_recovery => return Datum.fromBool(false),
         else => {},
     }
     var vals: [4]Datum = undefined;
@@ -816,6 +916,88 @@ fn evalFunc(env: *Env, expr: *const Expr, func: Func, args: []const *const Expr,
             const out = std.mem.replaceOwned(u8, env.alloc, s, from, to) catch return oom();
             return Datum.fromBytes(out);
         },
+        .chr => {
+            const cp = vals[0].asInt();
+            if (cp < 0)
+                return raise(elog.makeSqlstate("22023"), "character number must be positive", .{});
+            if (cp == 0)
+                return raise(elog.makeSqlstate("54000"), "null character not permitted", .{});
+            if (cp > 0x10FFFF or (cp >= 0xD800 and cp <= 0xDFFF))
+                return raise(elog.makeSqlstate("54000"), "requested character too large for encoding: UTF8", .{});
+            const buf = env.alloc.alloc(u8, 4) catch return oom();
+            const n = std.unicode.utf8Encode(@intCast(cp), buf) catch unreachable;
+            return Datum.fromBytes(buf[0..n]);
+        },
+        .ascii => {
+            const s = vals[0].asBytes();
+            if (s.len == 0) return Datum.fromInt(0);
+            const view = std.unicode.Utf8View.init(s) catch return Datum.fromInt(s[0]);
+            var it = view.iterator();
+            return Datum.fromInt(it.nextCodepoint() orelse 0);
+        },
+        .repeat => {
+            const s = vals[0].asBytes();
+            const count = vals[1].asInt();
+            if (count <= 0 or s.len == 0) return Datum.fromBytes("");
+            const total = std.math.mul(usize, s.len, @intCast(count)) catch
+                return raise(elog.makeSqlstate("54000"), "requested length too large", .{});
+            if (total > 1024 * 1024 * 1024)
+                return raise(elog.makeSqlstate("54000"), "requested length too large", .{});
+            const out = env.alloc.alloc(u8, total) catch return oom();
+            var i: usize = 0;
+            while (i < total) : (i += s.len) @memcpy(out[i .. i + s.len], s);
+            return Datum.fromBytes(out);
+        },
+        .format_type => {
+            const buf = env.alloc.alloc(u8, 160) catch return oom();
+            const name = types.formatTypeName(buf, @intCast(vals[0].asInt()), @intCast(vals[1].asInt())) orelse
+                return Datum.null_datum;
+            return Datum.fromBytes(name);
+        },
+        .pg_get_userbyid => {
+            // Only the bootstrap superuser exists (trust auth, D7);
+            // PostgreSQL returns an empty name for unknown role OIDs.
+            return Datum.fromBytes(if (vals[0].asInt() == 10) "postgres" else "");
+        },
+        .obj_description, .col_description => return Datum.null_datum,
+        .pg_table_is_visible => return Datum.fromBool(vals[0].asInt() != 0),
+        .pg_is_other_temp_schema => return Datum.fromBool(false),
+        .has_privilege => return Datum.fromBool(true),
+        .pg_get_expr => return Datum.null_datum,
+        .pg_get_indexdef => {
+            if (env.reg_resolver) |r| {
+                if (r.indexdef_fn) |f| {
+                    if (f(r.ctx, env.alloc, @intCast(vals[0].asInt()))) |def| return Datum.fromBytes(def);
+                }
+            }
+            return Datum.null_datum;
+        },
+        .pg_get_constraintdef => {
+            if (env.reg_resolver) |r| {
+                if (r.constraintdef_fn) |f| {
+                    if (f(r.ctx, env.alloc, @intCast(vals[0].asInt()))) |def| return Datum.fromBytes(def);
+                }
+            }
+            return Datum.null_datum;
+        },
+        .set_config => return vals[1],
+        .array_to_string => return vals[0],
+        .current_setting => {
+            const name = vals[0].asBytes();
+            if (std.ascii.eqlIgnoreCase(name, "server_version")) return Datum.fromBytes("19.0");
+            if (std.ascii.eqlIgnoreCase(name, "search_path")) return Datum.fromBytes("\"$user\", public");
+            if (std.ascii.eqlIgnoreCase(name, "client_encoding")) return Datum.fromBytes("UTF8");
+            if (std.ascii.eqlIgnoreCase(name, "server_encoding")) return Datum.fromBytes("UTF8");
+            if (std.ascii.eqlIgnoreCase(name, "TimeZone")) return Datum.fromBytes("UTC");
+            if (args.len > 1 and vals[1].asBool()) return Datum.null_datum;
+            return raise(elog.makeSqlstate("42704"), "unrecognized configuration parameter \"{s}\"", .{name});
+        },
+        .pg_encoding_to_char => return Datum.fromBytes(switch (vals[0].asInt()) {
+            0 => "SQL_ASCII",
+            6 => "UTF8",
+            8 => "LATIN1",
+            else => "",
+        }),
         .round => return Datum.fromFloat(@round(vals[0].asFloat())),
         .sqrt => {
             const v = vals[0].asFloat();
@@ -823,13 +1005,25 @@ fn evalFunc(env: *Env, expr: *const Expr, func: Func, args: []const *const Expr,
             return Datum.fromFloat(@sqrt(v));
         },
         .power => return Datum.fromFloat(std.math.pow(f64, vals[0].asFloat(), vals[1].asFloat())),
-        .now, .clock_timestamp, .concat, .pg_typeof => unreachable,
+        .now, .clock_timestamp, .concat, .pg_typeof, .pg_my_temp_schema, .pg_is_in_recovery => unreachable,
     }
 }
 
 /// Cast between v1 types. Typmod applied for varchar/bpchar.
 pub fn castDatum(env: *Env, v: Datum, from: Oid, to: Oid, typmod: i32) Error!Datum {
     if (v.isNull()) return Datum.null_datum;
+    if (types.isRegOidType(to) and isStringType(from)) {
+        // text -> regclass/regtype/regproc: catalog name resolution.
+        if (types.regOidLiteral(v.asBytes())) |oid| return Datum.fromInt(oid);
+        if (env.reg_resolver) |r| {
+            if (r.resolve_fn(r.ctx, to, v.asBytes())) |oid| return Datum.fromInt(oid);
+        }
+        return switch (to) {
+            types.REGCLASSOID => raise(elog.Sqlstate.undefined_table, "relation \"{s}\" does not exist", .{v.asBytes()}),
+            types.REGTYPEOID => raise(elog.makeSqlstate("42704"), "type \"{s}\" does not exist", .{v.asBytes()}),
+            else => raise(elog.Sqlstate.undefined_function, "function \"{s}\" does not exist", .{v.asBytes()}),
+        };
+    }
     if (from == to and !isStringType(to)) {
         if (isFloatType(to) and to == types.FLOAT4OID)
             return Datum.fromFloat(@as(f32, @floatCast(v.asFloat())));
@@ -1265,7 +1459,7 @@ pub const ExecNode = struct {
 
     pub fn next(self: *ExecNode, outer: ?*const Slot) Error!?*Slot {
         return switch (self.state) {
-            .seq_scan => self.nextSeqScan(),
+            .seq_scan => self.nextSeqScan(outer),
             .index_scan => self.nextIndexScan(outer),
             .nest_loop => self.nextNestLoop(outer),
             .hash_join => self.nextHashJoin(outer),
@@ -1280,7 +1474,7 @@ pub const ExecNode = struct {
         };
     }
 
-    fn nextSeqScan(self: *ExecNode) Error!?*Slot {
+    fn nextSeqScan(self: *ExecNode, outer: ?*const Slot) Error!?*Slot {
         const rel = self.plan.node.seq_scan.rel;
         const s = &self.state.seq_scan;
         if (s.scan == null) {
@@ -1291,7 +1485,8 @@ pub const ExecNode = struct {
             const tid = (s.scan.?.getNext() catch |err| return mapStorageError(err)) orelse return null;
             var row_slot = Slot{};
             row_slot.storeVirtual(s.scan.?.values, tid);
-            const ec = EContext{ .scan = &row_slot };
+            // Correlated subquery quals reference the outer row.
+            const ec = EContext{ .scan = &row_slot, .outer = outer };
             if (!try evalQual(self.env, self.plan.qual, ec)) continue;
             return self.project(ec, &row_slot);
         }
@@ -1971,21 +2166,60 @@ const UniqueCheckCtx = struct {
 
     fn isLive(ctx_opaque: *anyopaque, tid_bt: nbtree.ItemPointer) bool {
         const ctx: *UniqueCheckCtx = @ptrCast(@alignCast(ctx_opaque));
-        const tid = ItemPointer{ .block = tid_bt.block, .offset = tid_bt.offset };
-        if (tid.eql(ctx.self_tid)) return false;
+        var tid = ItemPointer{ .block = tid_bt.block, .offset = tid_bt.offset };
         // Dirty read: if another transaction is inserting/deleting
         // this tuple, wait for it, then re-evaluate (PG _bt_check_unique
         // + SpeculativeInsertionWait equivalent, simplified).
         var guard: usize = 0;
         while (guard < 1000) : (guard += 1) {
+            if (tid.eql(ctx.self_tid)) return false;
             const f = heap.fetchTuple(ctx.env.heap, ctx.rel.heap_rel, tid, .share) catch return true;
             if (f == null) {
-                // Redirect: chain head decides; treat as live (the
-                // updated version carries its own index entry too).
-                return true;
+                // LP_REDIRECT (pruned HOT chain root): the chain head
+                // decides. A HOT successor has no index entry of its
+                // own, so assuming "live" here would false-positive
+                // when that head was since updated non-HOT by us.
+                // LP_DEAD/LP_UNUSED: dead, does not block.
+                const target = redirectTarget(ctx.env, ctx.rel, tid) catch return true;
+                if (target) |t| {
+                    tid = t;
+                    continue;
+                }
+                return false;
             }
             const fetch = f.?;
             const hdr = heap.headerOf(fetch.tuple);
+            const own_xid = ctx.env.txn.xid;
+            // Deleted/updated by our own transaction: dead for
+            // uniqueness, whatever the command id. This is the
+            // non-HOT UPDATE case (e.g. pgbench fillfactor=100 pages
+            // have no room for a HOT successor): heapUpdate stamps
+            // the old version xmax=own xid, cmax=current cid, then
+            // insertIntoIndexes checks the new entry against the old
+            // one. satisfiesDirty reports cmax >= curcid as visible
+            // (snapshot semantics), which must not be read as a live
+            // duplicate — PG _bt_check_unique treats a tuple updated
+            // by the current transaction as no conflict; the
+            // successor version carries its own index entry.
+            if (own_xid != heap.InvalidTransactionId and hdr.t_xmax == own_xid and
+                hdr.t_infomask & heap.HEAP_XMAX_INVALID == 0 and
+                !heap.xmaxIsLockedOnly(hdr.t_infomask))
+            {
+                heap.releaseFetch(ctx.env.heap, fetch, .share);
+                return false;
+            }
+            // Inserted by our own transaction and not deleted above:
+            // live, even within the inserting command (multi-row
+            // INSERT / COPY duplicates must conflict). satisfiesDirty
+            // hides cmin >= curcid, which is snapshot visibility, not
+            // uniqueness liveness.
+            if (own_xid != heap.InvalidTransactionId and hdr.t_xmin == own_xid and
+                !heap.xminFrozen(hdr) and
+                hdr.t_infomask & heap.HEAP_XMIN_INVALID == 0)
+            {
+                heap.releaseFetch(ctx.env.heap, fetch, .share);
+                return true;
+            }
             const dirty = ctx.env.heap.satisfiesDirty(hdr, ctx.env.txn, fetch.buf) catch {
                 heap.releaseFetch(ctx.env.heap, fetch, .share);
                 return true;
@@ -2226,6 +2460,9 @@ fn evalSubLink(env: *Env, s: SubLink, ec: EContext) Error!Datum {
     env.subplan_depth += 1;
     defer env.subplan_depth -= 1;
     const outer = ec.scan orelse ec.outer;
+    const saved_corr = env.corr_slot;
+    env.corr_slot = outer;
+    defer env.corr_slot = saved_corr;
     var node = try ExecNode.init(env, s.subplan);
     defer node.end();
 
@@ -2370,7 +2607,11 @@ pub fn copyIn(env: *Env, rel: RelHandle, columns: []const u16, opts: CopyOptions
 }
 
 fn copyFieldInput(env: *Env, attr: relcache.AttrDesc, text: []const u8) Error!Datum {
-    const buf = env.alloc.alloc(u8, @max(text.len, 64)) catch return oom();
+    // bpchar input pads to the declared length, so the buffer must hold
+    // max(input length, typmod length) — pgbench COPY sends an empty
+    // filler for char(84), which pads to 84 bytes.
+    const need = @max(text.len, if (attr.atttypmod > 4) @as(usize, @intCast(attr.atttypmod - 4)) else 0);
+    const buf = env.alloc.alloc(u8, @max(need, 64)) catch return oom();
     return types.input(attr.atttypid, text, attr.atttypmod, buf) catch |err|
         return mapTypeInputError(err, attr.atttypid, text, attr.atttypmod);
 }

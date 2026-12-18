@@ -21,7 +21,14 @@ dave | sales
 (4 rows)
 SELECT 4
 select e.name, d.name from emp e left join dept d on e.dept_id = d.id order by e.id;
-ERROR: 0A000: outer joins are not supported yet
+name | name
+alice | eng
+bob | eng
+carol | sales
+dave | sales
+erin | NULL
+(5 rows)
+SELECT 5
 select d.name, count(e.id), sum(e.salary) from dept d join emp e on e.dept_id = d.id group by d.name order by d.name;
 name | count | sum
 eng | 2 | 190

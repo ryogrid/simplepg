@@ -118,3 +118,24 @@ t
 SELECT 1
 drop table ts1;
 DROP TABLE
+create table bp1 (a int, filler char(84), big char(200));
+CREATE TABLE
+insert into bp1 values (1, '', '');
+INSERT 0 1
+insert into bp1 values (2, 'x', 'y');
+INSERT 0 1
+select a, length(filler), length(big) from bp1 order by a;
+a | length | length
+1 | 0 | 0
+2 | 1 | 1
+(2 rows)
+SELECT 2
+insert into bp1 values (3, 'abc ', '');
+INSERT 0 1
+select a, filler from bp1 where a = 3;
+a | filler
+3 | abc
+(1 row)
+SELECT 1
+drop table bp1;
+DROP TABLE

@@ -41,3 +41,13 @@ insert into ts1 values (1, '2026-12-18 10:00:00', '2026-12-18 10:00:00+09');
 select * from ts1;
 select t < '2027-01-01'::timestamp from ts1;
 drop table ts1;
+-- bpchar padding: short/empty input pads to the declared length even
+-- when it exceeds internal buffer minimums (pgbench COPY sends an
+-- empty filler for char(84); regression for spurious 22001).
+create table bp1 (a int, filler char(84), big char(200));
+insert into bp1 values (1, '', '');
+insert into bp1 values (2, 'x', 'y');
+select a, length(filler), length(big) from bp1 order by a;
+insert into bp1 values (3, 'abc                                                                                   ', '');
+select a, filler from bp1 where a = 3;
+drop table bp1;

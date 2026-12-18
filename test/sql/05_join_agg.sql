@@ -9,8 +9,8 @@ insert into emp values
   (4, 2, 'dave', 70), (5, null, 'erin', 60);
 select e.name, d.name from emp e join dept d on e.dept_id = d.id
   order by e.id;
--- DEVIATION: outer joins are not implemented yet (PostgreSQL returns
--- 5 rows incl. erin with NULL dept); simplepg raises 0A000.
+-- LEFT JOIN via the direct executor-plan path (nestloop); erin has
+-- NULL dept. RIGHT/FULL JOIN and outer join + aggregates still 0A000.
 select e.name, d.name from emp e left join dept d on e.dept_id = d.id
   order by e.id;
 select d.name, count(e.id), sum(e.salary) from dept d

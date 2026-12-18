@@ -36,6 +36,7 @@ pub const Node = union(enum) {
     bool_expr: *BoolExpr,
     func_call: *FuncCall,
     type_cast: *TypeCast,
+    collate_clause: *CollateClause,
     param_ref: *ParamRef,
     a_star: *AStar,
     null_test: *NullTest,
@@ -253,6 +254,13 @@ pub const FuncCall = struct {
 pub const TypeCast = struct {
     arg: *Node,
     type_name: *TypeName,
+};
+
+pub const CollateClause = struct {
+    arg: *Node,
+    /// Possibly schema-qualified collation name, e.g.
+    /// ["pg_catalog", "default"] (PostgreSQL CollateClause.collname).
+    collname: []const []const u8,
 };
 
 pub const ParamRef = struct {
@@ -554,6 +562,13 @@ export fn sp_type_cast(ctx: Ctx, arg: *Node, type_name: *Node) *Node {
     return allocNode(ctx, .{ .type_cast = allocPayload(ctx, TypeCast, .{
         .arg = arg,
         .type_name = type_name.type_name,
+    }) });
+}
+
+export fn sp_collate_clause(ctx: Ctx, arg: *Node, collname: ?*StrList) *Node {
+    return allocNode(ctx, .{ .collate_clause = allocPayload(ctx, CollateClause, .{
+        .arg = arg,
+        .collname = strSlice(ctx, collname),
     }) });
 }
 

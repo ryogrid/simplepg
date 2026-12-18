@@ -255,15 +255,20 @@ const Analyzer = struct {
     // -- type classification ------------------------------------------
     fn isNumeric(oid: Oid) bool {
         return switch (oid) {
-            types.INT2OID, types.INT4OID, types.INT8OID, types.FLOAT4OID, types.FLOAT8OID, types.OIDOID => true,
+            types.INT2OID, types.INT4OID, types.INT8OID, types.FLOAT4OID, types.FLOAT8OID, types.OIDOID,
+            types.REGCLASSOID, types.REGPROCOID, types.REGTYPEOID => true,
             else => false,
         };
     }
     fn isInteger(oid: Oid) bool {
         return switch (oid) {
-            types.INT2OID, types.INT4OID, types.INT8OID, types.OIDOID => true,
+            types.INT2OID, types.INT4OID, types.INT8OID, types.OIDOID,
+            types.REGCLASSOID, types.REGPROCOID, types.REGTYPEOID => true,
             else => false,
         };
+    }
+    fn isOidFamily(oid: Oid) bool {
+        return oid == types.OIDOID or types.isRegOidType(oid);
     }
     fn isTextFamily(oid: Oid) bool {
         return switch (oid) {
@@ -276,7 +281,7 @@ const Analyzer = struct {
         return switch (oid) {
             types.INT2OID => 1,
             types.INT4OID => 2,
-            types.OIDOID => 3,
+            types.OIDOID, types.REGCLASSOID, types.REGPROCOID, types.REGTYPEOID => 3,
             types.INT8OID => 4,
             types.FLOAT4OID => 5,
             types.FLOAT8OID => 6,
@@ -299,6 +304,9 @@ const Analyzer = struct {
             types.NAMEOID => "name",
             types.CHAROID => "\"char\"",
             types.OIDOID => "oid",
+            types.REGCLASSOID => "regclass",
+            types.REGPROCOID => "regproc",
+            types.REGTYPEOID => "regtype",
             types.TIMESTAMPOID => "timestamp without time zone",
             types.TIMESTAMPTZOID => "timestamp with time zone",
             else => "unknown",
@@ -319,9 +327,10 @@ const Analyzer = struct {
         if (isNumeric(a) and isNumeric(b)) {
             // oid mixes with integers as int8 (PostgreSQL has no
             // oid/int4 operator; int8 is the meeting point).
-            if (a == types.OIDOID or b == types.OIDOID) {
-                const other = if (a == types.OIDOID) b else a;
-                if (other == types.OIDOID) return types.OIDOID;
+            if (isOidFamily(a) or isOidFamily(b)) {
+                const other = if (isOidFamily(a)) b else a;
+                // oid = regclass and friends: oideq on plain OIDs.
+                if (isOidFamily(other)) return types.OIDOID;
                 return if (isInteger(other)) types.INT8OID else other;
             }
             return if (numericRank(a) >= numericRank(b)) a else b;
@@ -345,12 +354,48 @@ const Analyzer = struct {
         return self.makeConst(oid, -1, Datum.null_datum);
     }
 
+    /// regclassin/regtypein/regprocin: a numeric string is the OID
+    /// itself; otherwise a (possibly schema-qualified, possibly quoted)
+    /// name resolved through the catalog provider. Errors carry
+    /// PostgreSQL SQLSTATEs: 42P01 relation, 42704 type, 42883 function.
+    pub fn resolveRegInput(self: *Analyzer, target: Oid, s: []const u8) PgError!Oid {
+        if (types.regOidLiteral(s)) |oid| return oid;
+        const buf = try self.arena.alloc(u8, s.len + 1);
+        const qn = types.parseQualifiedName(buf, s) catch
+            return elog.ereportError(elog.Sqlstate.invalid_text_representation, "invalid input syntax for type {s}: \"{s}\"", .{ typeName(target), s });
+        switch (target) {
+            types.REGCLASSOID => {
+                const rel = self.provider.lookup_relation(self.provider.ctx, qn.schema, qn.name) orelse
+                    return elog.ereportError(elog.Sqlstate.undefined_table, "relation \"{s}\" does not exist", .{qn.name});
+                return rel.oid;
+            },
+            types.REGTYPEOID => {
+                // Type names may be display spellings (integer, ...);
+                // the provider maps aliases. Schema is ignored in v1
+                // (all seeded types are pg_catalog).
+                return self.provider.lookup_type(self.provider.ctx, qn.schema, qn.name) orelse
+                    return elog.ereportError(elog.makeSqlstate("42704"), "type \"{s}\" does not exist", .{qn.name});
+            },
+            types.REGPROCOID => {
+                const fninfo = self.provider.lookup_function(self.provider.ctx, qn.schema, qn.name, &.{}) orelse
+                    return elog.ereportError(elog.Sqlstate.undefined_function, "function \"{s}\" does not exist", .{qn.name});
+                return fninfo.oid;
+            },
+            else => unreachable,
+        }
+    }
+
     /// Parse an unknown-type string literal as `target` (typmod applied),
     /// as PostgreSQL does via the type input function. Errors carry the
     /// input function's SQLSTATE/message.
     fn unknownConstToType(self: *Analyzer, s: []const u8, target: Oid, typmod: i32) PgError!*prim.Expr {
-        // Bytes payload must live in the arena.
-        const buf = try self.arena.alloc(u8, @max(s.len, 64) + 64);
+        if (types.isRegOidType(target))
+            return self.makeConst(target, -1, Datum.fromInt(try self.resolveRegInput(target, s)));
+        // Bytes payload must live in the arena. bpchar input pads to the
+        // declared length, so size for the typmod length too (e.g. ''
+        // into char(200) pads to 200 bytes).
+        const need = @max(s.len, if (typmod > 4) @as(usize, @intCast(typmod - 4)) else 0);
+        const buf = try self.arena.alloc(u8, @max(need, 64) + 64);
         const d = types.input(target, s, typmod, buf) catch |err| {
             var ebuf: [512]u8 = undefined;
             const msg = types.inputErrorMessage(&ebuf, err, target, s, typmod);
@@ -457,7 +502,7 @@ const Analyzer = struct {
         }
         // Integer widening / oid: same Datum carrier, relabel.
         if (isInteger(src) and isInteger(target) and numericRank(target) >= numericRank(src) and
-            !(src == types.OIDOID and target != types.INT8OID and target != types.OIDOID))
+            !(isOidFamily(src) and target != types.INT8OID and !isOidFamily(target)))
         {
             return self.relabel(e, target, typmod);
         }
@@ -890,6 +935,10 @@ const Analyzer = struct {
                 .{ "%", .mod },     .{ "^", .pow },     .{ "=", .eq },  .{ "<>", .ne }, .{ "!=", .ne },
                 .{ "<", .lt },      .{ "<=", .le }, .{ ">", .gt },  .{ ">=", .ge },
                 .{ "||", .concat },
+                .{ "~", .regex_match }, .{ "!~", .regex_not_match },
+                .{ "~*", .regex_imatch }, .{ "!~*", .regex_not_imatch },
+                .{ "~~", .like }, .{ "!~~", .not_like },
+                .{ "~~*", .ilike }, .{ "!~~*", .not_ilike },
             };
             inline for (table) |e| {
                 if (std.mem.eql(u8, opname, e[0])) break :blk e[1];
@@ -921,7 +970,7 @@ const Analyzer = struct {
                 var result = common;
                 if (common == types.INT2OID and kind != .div and kind != .mod)
                     result = types.INT4OID;
-                if (common == types.OIDOID) result = types.INT8OID;
+                if (isOidFamily(common)) result = types.INT8OID;
                 lexpr = try self.coerce(lexpr, common, -1, .implicit);
                 rexpr = try self.coerce(rexpr, common, -1, .implicit);
                 return self.opExprNode(kind, opname, InvalidOid, common, common, result, lexpr, rexpr);
@@ -936,6 +985,17 @@ const Analyzer = struct {
                 lexpr = try self.coerce(lexpr, common, -1, .implicit);
                 rexpr = try self.coerce(rexpr, common, -1, .implicit);
                 return self.opExprNode(kind, opname, InvalidOid, common, common, types.BOOLOID, lexpr, rexpr);
+            },
+            .like, .not_like, .ilike, .not_ilike,
+            .regex_match, .regex_not_match, .regex_imatch, .regex_not_imatch => {
+                // text ~~ text / text ~ text family (name/bpchar sides
+                // coerce to text, as PostgreSQL's name~text etc. do
+                // through implicit cast in v1).
+                if ((lt != UNKNOWNOID and !isTextFamily(lt)) or (rt != UNKNOWNOID and !isTextFamily(rt)))
+                    return self.undefinedOperator(opname, lt, rt);
+                lexpr = try self.coerce(lexpr, types.TEXTOID, -1, .implicit);
+                rexpr = try self.coerce(rexpr, types.TEXTOID, -1, .implicit);
+                return self.opExprNode(kind, opname, InvalidOid, types.TEXTOID, types.TEXTOID, types.BOOLOID, lexpr, rexpr);
             },
             .concat => {
                 // text || text; non-text sides convert via IO
@@ -1046,6 +1106,33 @@ const Analyzer = struct {
         .{ .name = "pg_get_userbyid", .argtypes = &.{types.OIDOID}, .rettype = types.NAMEOID },
         .{ .name = "obj_description", .argtypes = &.{ types.OIDOID, types.NAMEOID }, .rettype = types.TEXTOID },
         .{ .name = "col_description", .argtypes = &.{ types.OIDOID, types.INT4OID }, .rettype = types.TEXTOID },
+        .{ .name = "chr", .argtypes = &.{types.INT4OID}, .rettype = types.TEXTOID },
+        .{ .name = "ascii", .argtypes = &.{types.TEXTOID}, .rettype = types.INT4OID },
+        .{ .name = "repeat", .argtypes = &.{ types.TEXTOID, types.INT4OID }, .rettype = types.TEXTOID },
+        .{ .name = "pg_table_is_visible", .argtypes = &.{types.OIDOID}, .rettype = types.BOOLOID },
+        .{ .name = "pg_is_other_temp_schema", .argtypes = &.{types.OIDOID}, .rettype = types.BOOLOID },
+        .{ .name = "pg_my_temp_schema", .argtypes = &.{}, .rettype = types.OIDOID },
+        .{ .name = "has_table_privilege", .argtypes = &.{ types.OIDOID, types.TEXTOID }, .rettype = types.BOOLOID },
+        .{ .name = "has_table_privilege", .argtypes = &.{ types.TEXTOID, types.TEXTOID }, .rettype = types.BOOLOID },
+        .{ .name = "has_table_privilege", .argtypes = &.{ types.NAMEOID, types.OIDOID, types.TEXTOID }, .rettype = types.BOOLOID },
+        .{ .name = "has_any_column_privilege", .argtypes = &.{ types.OIDOID, types.TEXTOID }, .rettype = types.BOOLOID },
+        .{ .name = "has_any_column_privilege", .argtypes = &.{ types.TEXTOID, types.TEXTOID }, .rettype = types.BOOLOID },
+        .{ .name = "has_column_privilege", .argtypes = &.{ types.OIDOID, types.INT2OID, types.TEXTOID }, .rettype = types.BOOLOID },
+        .{ .name = "has_column_privilege", .argtypes = &.{ types.OIDOID, types.NAMEOID, types.TEXTOID }, .rettype = types.BOOLOID },
+        .{ .name = "has_schema_privilege", .argtypes = &.{ types.OIDOID, types.TEXTOID }, .rettype = types.BOOLOID },
+        .{ .name = "has_database_privilege", .argtypes = &.{ types.OIDOID, types.TEXTOID }, .rettype = types.BOOLOID },
+        .{ .name = "pg_get_expr", .argtypes = &.{ 194, types.OIDOID, types.BOOLOID }, .rettype = types.TEXTOID },
+        .{ .name = "pg_get_expr", .argtypes = &.{ 194, types.OIDOID }, .rettype = types.TEXTOID },
+        .{ .name = "pg_get_indexdef", .argtypes = &.{ types.OIDOID, types.INT4OID, types.BOOLOID }, .rettype = types.TEXTOID },
+        .{ .name = "pg_get_indexdef", .argtypes = &.{types.OIDOID}, .rettype = types.TEXTOID },
+        .{ .name = "pg_get_constraintdef", .argtypes = &.{ types.OIDOID, types.BOOLOID }, .rettype = types.TEXTOID },
+        .{ .name = "pg_get_constraintdef", .argtypes = &.{types.OIDOID}, .rettype = types.TEXTOID },
+        .{ .name = "pg_encoding_to_char", .argtypes = &.{types.INT4OID}, .rettype = types.TEXTOID },
+        .{ .name = "set_config", .argtypes = &.{ types.TEXTOID, types.TEXTOID, types.BOOLOID }, .rettype = types.TEXTOID },
+        .{ .name = "current_setting", .argtypes = &.{types.TEXTOID}, .rettype = types.TEXTOID },
+        .{ .name = "current_setting", .argtypes = &.{ types.TEXTOID, types.BOOLOID }, .rettype = types.TEXTOID },
+        .{ .name = "array_to_string", .argtypes = &.{ types.TEXTOID, types.TEXTOID }, .rettype = types.TEXTOID },
+        .{ .name = "pg_is_in_recovery", .argtypes = &.{}, .rettype = types.BOOLOID },
     };
 
     fn isAggName(name: []const u8) bool {
@@ -1068,6 +1155,15 @@ const Analyzer = struct {
         const argtypes = try self.arena.alloc(Oid, args.items.len);
         for (args.items, 0..) |a, i| argtypes[i] = prim.exprType(a);
 
+        // pg_typeof(any) -> regtype: polymorphic, handled specially.
+        if (std.mem.eql(u8, name, "pg_typeof") and args.items.len == 1) {
+            return self.expr(.{ .func_expr = try self.create(prim.FuncExpr, .{
+                .funcname = name,
+                .args = try args.toOwnedSlice(self.arena),
+                .argtypes = argtypes,
+                .resulttype = types.REGTYPEOID,
+            }) });
+        }
         // Built-in table: exact types, or coercible (unknown/text-family/
         // numeric widening) to the declared argument types.
         // Two passes: exact argument types first (so length(bpchar)
@@ -1209,8 +1305,9 @@ const Analyzer = struct {
                 .{ "character", types.BPCHAROID },        .{ "name", types.NAMEOID },
                 .{ "oid", types.OIDOID },                 .{ "timestamp", types.TIMESTAMPOID },
                 .{ "timestamptz", types.TIMESTAMPTZOID },
-                .{ "regclass", types.OIDOID }, // resolved as oid in v1
-                .{ "regproc", types.OIDOID },
+                .{ "regclass", types.REGCLASSOID },
+                .{ "regproc", types.REGPROCOID },
+                .{ "regtype", types.REGTYPEOID },
             };
             inline for (aliases) |e| {
                 if (std.mem.eql(u8, name, e[0])) break :blk e[1];
@@ -1297,6 +1394,33 @@ const Analyzer = struct {
                 const arg = try self.transformExpr(lvl, tc.arg, null);
                 return self.coerce(arg, rt.oid, rt.typmod, .explicit);
             },
+            .collate_clause => |cc| {
+                // Only the C/default collations exist in v1 (C
+                // collation semantics throughout, design/06 §7), so
+                // they are a no-op. psql's catalog queries write
+                // COLLATE pg_catalog.default.
+                const name = cc.collname[cc.collname.len - 1];
+                const schema: ?[]const u8 = if (cc.collname.len > 1) cc.collname[0] else null;
+                const in_pg_catalog = schema == null or std.mem.eql(u8, schema.?, "pg_catalog");
+                const supported = in_pg_catalog and
+                    (std.ascii.eqlIgnoreCase(name, "default") or
+                        std.ascii.eqlIgnoreCase(name, "C") or
+                        std.ascii.eqlIgnoreCase(name, "POSIX"));
+                if (!supported) {
+                    // ucs_basic is a real PostgreSQL built-in we do
+                    // not implement; anything else does not exist.
+                    if (in_pg_catalog and std.mem.eql(u8, name, "ucs_basic"))
+                        return elog.ereportError(elog.Sqlstate.feature_not_supported, "collation \"{s}\" is not supported", .{name});
+                    return elog.ereportError(elog.makeSqlstate("42704"), "collation \"{s}\" does not exist", .{name});
+                }
+                const arg = try self.transformExpr(lvl, cc.arg, expected);
+                const t = prim.exprType(arg);
+                switch (t) {
+                    types.TEXTOID, types.VARCHAROID, types.BPCHAROID, types.NAMEOID, types.CHAROID, UNKNOWNOID => {},
+                    else => return elog.ereportError(elog.makeSqlstate("42804"), "collations are not supported by type {s}", .{typeName(t)}),
+                }
+                return arg;
+            },
             .null_test => |nt| {
                 const arg = try self.transformExpr(lvl, nt.arg, null);
                 return self.expr(.{ .null_test = try self.create(prim.NullTest, .{
@@ -1357,7 +1481,6 @@ const Analyzer = struct {
                 }) });
             },
             else => {
-                _ = expected;
                 return elog.ereportError(elog.Sqlstate.feature_not_supported, "unsupported expression node", .{});
             },
         }

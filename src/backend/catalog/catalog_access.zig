@@ -598,6 +598,22 @@ pub const Database = struct {
         return found;
     }
 
+    pub fn namespaceName(self: *Database, oid: Oid) !?[]const u8 {
+        var found: ?[]const u8 = null;
+        const Ctx = struct {
+            db: *Database,
+            oid: Oid,
+            found: *?[]const u8,
+            fn cb(ctx: *@This(), values: []const Datum, _: heapam.ItemPointer) !void {
+                if (vOid(values, col(2615, "oid")) == ctx.oid)
+                    ctx.found.* = try ctx.db.aalloc().dupe(u8, vBytes(values, col(2615, "nspname")));
+            }
+        };
+        var ctx = Ctx{ .db = self, .oid = oid, .found = &found };
+        try self.scanCatalog(2615, &ctx, Ctx.cb);
+        return found;
+    }
+
     pub fn databaseByName(self: *Database, name: []const u8) !?DatabaseRow {
         var found: ?DatabaseRow = null;
         const Ctx = struct {

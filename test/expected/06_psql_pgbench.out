@@ -1,0 +1,104 @@
+drop table if exists pgbench_branches;
+NOTICE: table "pgbench_branches" does not exist, skipping
+DROP TABLE
+create table pgbench_branches (bid int primary key, bbalance int, filler char(88));
+CREATE TABLE
+select 'pgbench_branches'::regclass;
+?column?
+pgbench_branches
+(1 row)
+SELECT 1
+select 'public.pgbench_branches'::regclass, 'pg_catalog.pg_class'::regclass;
+?column? | ?column?
+pgbench_branches | pg_class
+(1 row)
+SELECT 1
+select 'nosuch_table'::regclass;
+ERROR: 42P01: relation "nosuch_table" does not exist
+select relkind from pg_catalog.pg_class where oid = 'pgbench_branches'::regclass;
+relkind
+r
+(1 row)
+SELECT 1
+select 'integer'::regtype, 'varchar'::regtype;
+?column? | ?column?
+integer | character varying
+(1 row)
+SELECT 1
+select 'nosuchtype'::regtype;
+ERROR: 42704: type "nosuchtype" does not exist
+select chr(65), ascii('A'), repeat('ab', 3), pg_typeof(1), pg_typeof('x'::text);
+chr | ascii | repeat | pg_typeof | pg_typeof
+A | 65 | ababab | integer | text
+(1 row)
+SELECT 1
+select format_type(1043, 14), format_type(1042, 92), format_type(23, -1);
+format_type | format_type | format_type
+character varying(10) | character(88) | integer
+(1 row)
+SELECT 1
+select current_database(), current_schema(), current_user;
+current_database | current_schema | current_user
+postgres | public | postgres
+(1 row)
+SELECT 1
+select pg_get_userbyid(10), obj_description(1259, 'pg_class');
+pg_get_userbyid | obj_description
+postgres | NULL
+(1 row)
+SELECT 1
+select pg_table_is_visible('pgbench_branches'::regclass), has_table_privilege('pgbench_branches'::regclass, 'select');
+pg_table_is_visible | has_table_privilege
+t | t
+(1 row)
+SELECT 1
+select 'abc' ~ '^a', 'abc' ~* '^A', 'abc' !~ '^b', 'abc' !~* '^B';
+?column? | ?column? | ?column? | ?column?
+t | t | t | t
+(1 row)
+SELECT 1
+select 'abc' OPERATOR(pg_catalog.~) '^a.c$', 'abc' OPERATOR(pg_catalog.=) 'abc';
+?column? | ?column?
+t | t
+(1 row)
+SELECT 1
+select relname from pg_catalog.pg_class where relname OPERATOR(pg_catalog.~) '^(pgbench_branches)$';
+relname
+pgbench_branches
+(1 row)
+SELECT 1
+select n.nspname as "Schema", c.relname as "Name", case c.relkind when 'r' then 'table' when 'i' then 'index' end as "Type", pg_catalog.pg_get_userbyid(c.relowner) as "Owner" from pg_catalog.pg_class c left join pg_catalog.pg_namespace n on n.oid = c.relnamespace where c.relkind in ('r', 'p', '') and n.nspname <> 'pg_catalog' and n.nspname !~ '^pg_toast' and n.nspname <> 'information_schema' and pg_catalog.pg_table_is_visible(c.oid) order by 1, 2;
+Schema | Name | Type | Owner
+public | pgbench_branches | table | postgres
+(1 row)
+SELECT 1
+select a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod), a.attnotnull, (select pg_catalog.pg_get_expr(d.adbin, d.adrelid, true) from pg_catalog.pg_attrdef d where d.adrelid = a.attrelid and d.adnum = a.attnum and a.atthasdef) from pg_catalog.pg_attribute a where a.attrelid = 'pgbench_branches'::regclass and a.attnum > 0 and not a.attisdropped order by a.attnum;
+attname | format_type | attnotnull | ?column?
+bid | integer | t | NULL
+bbalance | integer | f | NULL
+filler | character(88) | f | NULL
+(3 rows)
+SELECT 3
+select c2.relname, i.indisprimary, i.indisunique, pg_catalog.pg_get_indexdef(i.indexrelid, 0, true), pg_catalog.pg_get_constraintdef(con.oid, true) from pg_catalog.pg_class c, pg_catalog.pg_class c2, pg_catalog.pg_index i left join pg_catalog.pg_constraint con on (conrelid = i.indrelid and conindid = i.indexrelid and contype in ('p', 'u', 'x')) where c.oid = 'pgbench_branches'::regclass and c.oid = i.indrelid and i.indexrelid = c2.oid order by i.indisprimary desc, c2.relname;
+relname | indisprimary | indisunique | pg_get_indexdef | pg_get_constraintdef
+pgbench_branches_pkey | t | t | CREATE UNIQUE INDEX pgbench_branches_pkey ON public.pgbench_branches USING btree (bid) | PRIMARY KEY (bid)
+(1 row)
+SELECT 1
+drop table pgbench_branches;
+DROP TABLE
+select 't' operator(pg_catalog.~) '^(t)$' collate pg_catalog.default;
+?column?
+t
+(1 row)
+SELECT 1
+select 'abc' collate "C", 'abc' collate "POSIX", 'abc' collate default;
+?column? | ?column? | ?column?
+abc | abc | abc
+(1 row)
+SELECT 1
+select 'abc' collate en_us;
+ERROR: 42704: collation "en_us" does not exist
+select 'abc' collate ucs_basic;
+ERROR: 0A000: collation "ucs_basic" is not supported
+select 1 collate "C";
+ERROR: 42804: collations are not supported by type integer

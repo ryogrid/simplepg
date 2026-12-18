@@ -324,14 +324,17 @@ fn pageAddItemShift(page: []u8, item: []const u8, offset: u16) !void {
     const new_upper = hdr.pd_upper - @as(u16, @intCast(aligned));
     @memcpy(page[new_upper..][0..item.len], item);
     hdr.pd_upper = new_upper;
-    // Shift line pointers right, then insert.
+    // Shift line pointers right, then insert. Slot max_off+1 is not
+    // yet a valid line pointer (pageGetItemId asserts on it), so
+    // address the array directly.
+    const linp: [*]bufpage.ItemIdData = @ptrCast(@alignCast(page.ptr + bufpage.SizeOfPageHeaderData));
     var i: u16 = max_off;
     while (i >= offset) : (i -= 1) {
-        bufpage.pageGetItemId(page, i + 1).* = bufpage.pageGetItemId(page, i).*;
+        linp[i] = linp[i - 1];
         if (i == offset) break;
     }
     hdr.pd_lower += @sizeOf(bufpage.ItemIdData);
-    bufpage.pageGetItemId(page, offset).* = .{
+    linp[offset - 1] = .{
         .lp_off = @intCast(new_upper),
         .lp_flags = bufpage.LP_NORMAL,
         .lp_len = @intCast(item.len),
@@ -389,6 +392,7 @@ const BT_OPAQUE_SIZE = 16;
 const BTP_LEAF: u16 = 1 << 0;
 const BTP_ROOT: u16 = 1 << 1;
 const BTP_META: u16 = 1 << 3;
+const BTP_SPLIT_END: u16 = 1 << 5;
 const BTP_INCOMPLETE_SPLIT: u16 = 1 << 7;
 const P_NONE: u32 = 0;
 const BTREE_MAGIC: u32 = 0x053162;
@@ -1403,12 +1407,14 @@ fn btRestoreMeta(self: *Recovery, rec: *const xlog.Record, block_id: u8) !void {
     wr32(md, 16, rd32(blk.data, 12)); // fastroot
     wr32(md, 20, rd32(blk.data, 16)); // fastlevel
     wr32(md, 24, rd32(blk.data, 20)); // last_cleanup_num_delpages
+    // BTMetaPageData: float8 at offset 32 (4 bytes padding at 28),
+    // allequalimage at 40, sizeof 48 (nbtree.h).
     // btm_last_cleanup_num_heap_tuples (float8, deprecated) = -1.0
-    std.mem.writeInt(u64, md[28..][0..8], @bitCast(@as(f64, -1.0)), .little);
-    md[36] = blk.data[24]; // allequalimage
+    std.mem.writeInt(u64, md[32..][0..8], @bitCast(@as(f64, -1.0)), .little);
+    md[40] = blk.data[24]; // allequalimage
     btSetOpaque(entry.page, P_NONE, P_NONE, 0, BTP_META);
     bufpage.header(entry.page).pd_lower =
-        @intCast(bufpage.SizeOfPageHeaderData + 40); // sizeof(BTMetaPageData)
+        @intCast(bufpage.SizeOfPageHeaderData + 48); // sizeof(BTMetaPageData)
     self.cache.markDirty(entry, rec.end_lsn);
 }
 
@@ -1458,7 +1464,7 @@ fn btreeSplitRedo(self: *Recovery, rec: *const xlog.Record, newitem_on_left: boo
     if (!self.isDone(1)) {
         const entry = try self.cache.get(right_blk.locator, right_blk.fork, right_blk.block);
         bufpage.pageInit(entry.page, BT_OPAQUE_SIZE);
-        btSetOpaque(entry.page, left_blk.block, if (next_blk) |n| n.block else P_NONE, level, if (is_leaf) BTP_LEAF else 0);
+        btSetOpaque(entry.page, left_blk.block, if (next_blk) |n| n.block else P_NONE, level, (if (is_leaf) BTP_LEAF else @as(u16, 0)) | (if (next_blk == null) BTP_SPLIT_END else @as(u16, 0)));
         try btRestorePage(entry.page, right_blk.data);
         self.cache.markDirty(entry, rec.end_lsn);
     }
@@ -1527,21 +1533,57 @@ fn btreeSplitRedo(self: *Recovery, rec: *const xlog.Record, newitem_on_left: boo
 }
 
 fn btreeNewrootRedo(self: *Recovery, rec: *const xlog.Record) !void {
-    // xl_btree_newroot: rootblk u32, level u32
+    // xl_btree_newroot: rootblk u32, level u32. Unlike INSERT_META,
+    // NEWROOT carries no xl_btree_metadata payload (nbtxlog.h): the
+    // metapage (blk 2) is updated in place from rootblk/level, which
+    // also become the fast root. Calling btRestoreMeta here made any
+    // replay spanning a root split fail (or, had it not failed,
+    // would have rebuilt the metapage from absent data).
     if (rec.main_data.len < 8) return RedoError.CorruptRecord;
+    const rootblk = rd32(rec.main_data, 0);
     const level = rd32(rec.main_data, 4);
     const blk = Recovery.blockById(rec, 0) orelse return RedoError.CorruptRecord;
     if (!self.isDone(0)) {
         const entry = try self.cache.get(blk.locator, blk.fork, blk.block);
         bufpage.pageInit(entry.page, BT_OPAQUE_SIZE);
-        btSetOpaque(entry.page, P_NONE, P_NONE, level, BTP_ROOT | (if (level == 0) BTP_LEAF else @as(u16, 0)));
+        btSetOpaque(entry.page, P_NONE, P_NONE, level, BTP_ROOT | BTP_SPLIT_END | (if (level == 0) BTP_LEAF else @as(u16, 0)));
         if (level > 0) {
             try btRestorePage(entry.page, blk.data);
             try btClearIncompleteSplit(self, rec, 1);
         }
         self.cache.markDirty(entry, rec.end_lsn);
     }
-    try btRestoreMeta(self, rec, 2);
+    if (!self.isDone(2)) {
+        const meta_blk = Recovery.blockById(rec, 2) orelse return RedoError.CorruptRecord;
+        const r = try self.readBufferForRedo(rec, meta_blk);
+        if (r.needs_redo) {
+            const md = r.entry.page[bufpage.SizeOfPageHeaderData..];
+            if (rd32(md, 0) != BTREE_MAGIC) {
+                // Metapage contents missing (e.g. restored from a
+                // full-page image whose hole covered the metadata,
+                // written before writeMetaPage set pd_lower).
+                // Reconstruct the invariant fields; root/level come
+                // from the record below. allequalimage=false is the
+                // safe value (only disables dedup, never written).
+                bufpage.pageInit(r.entry.page, BT_OPAQUE_SIZE);
+                wr32(md, 0, BTREE_MAGIC);
+                wr32(md, 4, 4); // BTREE_VERSION
+                std.mem.writeInt(u64, md[32..][0..8], @bitCast(@as(f64, -1.0)), .little);
+                md[40] = 0; // allequalimage
+                btSetOpaque(r.entry.page, P_NONE, P_NONE, 0, BTP_META);
+                bufpage.header(r.entry.page).pd_lower =
+                    @intCast(bufpage.SizeOfPageHeaderData + 48);
+            }
+            // BTMetaPageData offsets: root 8, level 12, fastroot 16,
+            // fastlevel 20 (nbtree.h). Magic/version/allequalimage
+            // are preserved from the existing metapage.
+            wr32(md, 8, rootblk);
+            wr32(md, 12, level);
+            wr32(md, 16, rootblk);
+            wr32(md, 20, level);
+            self.cache.markDirty(r.entry, rec.end_lsn);
+        }
+    }
 }
 
 fn btreeVacuumDeleteRedo(self: *Recovery, rec: *const xlog.Record, is_delete: bool) !void {

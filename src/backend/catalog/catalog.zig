@@ -16,7 +16,7 @@ pub const InvalidOid: Oid = 0;
 pub const FirstNormalObjectId: Oid = 16384;
 
 // Catalog-internal type OIDs not in the user type registry (pg_type.dat).
-pub const REGPROCOID: Oid = 24;
+pub const REGPROCOID: Oid = types.REGPROCOID;
 pub const INT2VECTOROID: Oid = 22;
 pub const XIDOID: Oid = 28;
 pub const OIDVECTOROID: Oid = 30;
@@ -147,6 +147,30 @@ pub const catalogs = [_]CatalogDef{
         .{ .name = "relminmxid", .type_oid = XIDOID },
         .{ .name = "relpartbound", .type_oid = PG_NODE_TREEOID },
     } },
+    .{ .oid = 2604, .name = "pg_attrdef", .shared = false, .columns = &.{
+        .{ .name = "oid", .type_oid = types.OIDOID },
+        .{ .name = "adrelid", .type_oid = types.OIDOID },
+        .{ .name = "adnum", .type_oid = types.INT2OID },
+        .{ .name = "adbin", .type_oid = PG_NODE_TREEOID },
+    } },
+    .{ .oid = 6104, .name = "pg_publication", .shared = false, .columns = &.{
+        .{ .name = "oid", .type_oid = types.OIDOID },
+        .{ .name = "pubname", .type_oid = types.NAMEOID },
+        .{ .name = "pubowner", .type_oid = types.OIDOID },
+        .{ .name = "puballtables", .type_oid = types.BOOLOID },
+        .{ .name = "pubinsert", .type_oid = types.BOOLOID },
+        .{ .name = "pubupdate", .type_oid = types.BOOLOID },
+        .{ .name = "pubdelete", .type_oid = types.BOOLOID },
+        .{ .name = "pubtruncate", .type_oid = types.BOOLOID },
+        .{ .name = "pubviaroot", .type_oid = types.BOOLOID },
+    } },
+    .{ .oid = 6106, .name = "pg_publication_rel", .shared = false, .columns = &.{
+        .{ .name = "oid", .type_oid = types.OIDOID },
+        .{ .name = "prpubid", .type_oid = types.OIDOID },
+        .{ .name = "prrelid", .type_oid = types.OIDOID },
+        .{ .name = "prqual", .type_oid = PG_NODE_TREEOID },
+        .{ .name = "prattrs", .type_oid = INT2VECTOROID },
+    } },
     .{ .oid = 3456, .name = "pg_collation", .shared = false, .columns = &.{
         .{ .name = "oid", .type_oid = types.OIDOID },
         .{ .name = "collname", .type_oid = types.NAMEOID },
@@ -202,6 +226,9 @@ pub const catalogs = [_]CatalogDef{
         .{ .name = "datlocale", .type_oid = types.TEXTOID },
         .{ .name = "daticurules", .type_oid = types.TEXTOID },
         .{ .name = "datcollversion", .type_oid = types.TEXTOID },
+        // PG: datacl aclitem[]; text stand-in (always NULL, no ACLs v1)
+        // so psql \l can select it.
+        .{ .name = "datacl", .type_oid = types.TEXTOID },
     } },
     .{ .oid = 2608, .name = "pg_depend", .shared = false, .columns = &.{
         .{ .name = "classid", .type_oid = types.OIDOID },
@@ -334,7 +361,6 @@ pub fn lookupCatalogByName(name: []const u8) ?*const CatalogDef {
 /// Type metadata for catalog-internal types, for tuple formation and
 /// pg_type seed rows. typlen/align from pg_type.dat (REL_19_0).
 pub const internal_types = [_]types.TypeInfo{
-    .{ .oid = REGPROCOID, .name = "regproc", .typlen = 4, .typbyval = true, .typalign = 'i' },
     .{ .oid = INT2VECTOROID, .name = "int2vector", .typlen = -1, .typbyval = false, .typalign = 'i' },
     .{ .oid = XIDOID, .name = "xid", .typlen = 4, .typbyval = true, .typalign = 'i' },
     .{ .oid = OIDVECTOROID, .name = "oidvector", .typlen = -1, .typbyval = false, .typalign = 'i' },
@@ -418,7 +444,7 @@ pub fn formTuple(alloc: std.mem.Allocator, def: *const CatalogDef, values: []con
             types.INT2OID => try appendInt(&buf, alloc, i16, @intCast(val.int)),
             types.INT4OID => try appendInt(&buf, alloc, i32, @intCast(val.int)),
             types.INT8OID, types.TIMESTAMPOID, types.TIMESTAMPTZOID => try appendInt(&buf, alloc, i64, val.int),
-            types.OIDOID, REGPROCOID, XIDOID => try appendInt(&buf, alloc, u32, @intCast(val.int)),
+            types.OIDOID, REGPROCOID, types.REGCLASSOID, types.REGTYPEOID, XIDOID => try appendInt(&buf, alloc, u32, @intCast(val.int)),
             types.FLOAT4OID => try appendInt(&buf, alloc, u32, @bitCast(@as(f32, @floatCast(val.float)))),
             types.FLOAT8OID => try appendInt(&buf, alloc, u64, @bitCast(val.float)),
             else => {
@@ -505,7 +531,7 @@ pub fn initialRows(alloc: std.mem.Allocator) ![]InitialRows {
             .{ .oid = POSTGRES_DB_OID, .name = "postgres", .tmpl = false, .allow = true },
         };
         for (dbs) |d| try rows.append(alloc, try row(alloc, &.{
-            I(d.oid), S(d.name), I(BOOTSTRAP_SUPERUSERID), I(6), S("c"), B(d.tmpl), B(d.allow), B(false), I(-1), I(2), I(1), I(DEFAULTTABLESPACE_OID), S("C"), S("C"), N, N, N,
+            I(d.oid), S(d.name), I(BOOTSTRAP_SUPERUSERID), I(6), S("c"), B(d.tmpl), B(d.allow), B(false), I(-1), I(2), I(1), I(DEFAULTTABLESPACE_OID), S("C"), S("C"), N, N, N, N,
         }));
         try out.append(alloc, .{ .catalog_oid = 1262, .rows = try rows.toOwnedSlice(alloc) });
     }
@@ -579,7 +605,7 @@ pub fn initialRows(alloc: std.mem.Allocator) ![]InitialRows {
     }
     // Empty-but-present catalogs: pg_index, pg_depend, pg_cast,
     // pg_operator, pg_proc, pg_constraint (seeded by later phases).
-    for ([_]Oid{ 2610, 2608, 2605, 2617, 1255, 2606 }) |oid| {
+    for ([_]Oid{ 2610, 2608, 2605, 2617, 1255, 2606, 2604, 6104, 6106 }) |oid| {
         try out.append(alloc, .{ .catalog_oid = oid, .rows = &.{} });
     }
     return out.toOwnedSlice(alloc);
@@ -614,7 +640,7 @@ test "catalog definitions consistent" {
     try std.testing.expectEqual(@as(usize, 32), lookupCatalogByName("pg_class").?.columns.len);
     try std.testing.expectEqual(@as(usize, 22), lookupCatalogByName("pg_attribute").?.columns.len);
     try std.testing.expectEqual(@as(usize, 31), lookupCatalogByName("pg_type").?.columns.len);
-    try std.testing.expectEqual(@as(usize, 17), lookupCatalogByName("pg_database").?.columns.len);
+    try std.testing.expectEqual(@as(usize, 18), lookupCatalogByName("pg_database").?.columns.len);
 }
 
 test "initial rows form tuples" {

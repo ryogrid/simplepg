@@ -69,6 +69,7 @@ SpNode *sp_bool_expr(SpParseCtx *, int, SpList *);
 SpNode *sp_func_call(SpParseCtx *, SpStrList *, SpList *, int, int);
 SpNode *sp_type_name(SpParseCtx *, SpStrList *, SpList *, int);
 SpNode *sp_type_cast(SpParseCtx *, SpNode *, SpNode *);
+SpNode *sp_collate_clause(SpParseCtx *, SpNode *, SpStrList *);
 SpNode *sp_null_test(SpParseCtx *, SpNode *, int);
 SpNode *sp_boolean_test(SpParseCtx *, SpNode *, int);
 SpNode *sp_case_when(SpParseCtx *, SpNode *, SpNode *);
@@ -215,7 +216,7 @@ void yyerror(YYLTYPE *loc, void *scanner, SpParseCtx *ctx,
 %token SETTINGS WAL GENERIC_PLAN MEMORY SERIAL BIGSERIAL
 %token SMALLSERIAL NUMERIC DECIMAL MONEY BYTEA UUID
 %token JSON JSONB NAME VALUE TYPE BTREE
-%token METHOD CONNECTION OIDS WRITE
+%token METHOD CONNECTION OIDS WRITE OPERATOR COLLATE
 
 /* Operator precedence, matching PostgreSQL gram.y (low to high). */
 %left UNION EXCEPT
@@ -226,12 +227,13 @@ void yyerror(YYLTYPE *loc, void *scanner, SpParseCtx *ctx,
 %nonassoc IS ISNULL NOTNULL
 %nonassoc '<' '>' '=' LESS_EQUALS GREATER_EQUALS NOT_EQUALS
 %nonassoc BETWEEN IN_P LIKE ILIKE
-%left Op
+%left Op OPERATOR
 %left '+' '-'
 %left '*' '/' '%'
 %left '^'
 %right UMINUS
 %left TYPECAST
+%left COLLATE
 %left '.'
 
 %type <node> stmt select_stmt simple_select select_core insert_stmt
@@ -250,8 +252,8 @@ void yyerror(YYLTYPE *loc, void *scanner, SpParseCtx *ctx,
 %type <list> index_params qualified_name_list alter_cmd_list def_list
 %type <list> opt_using_clause case_when_list
 %type <list> func_args opt_func_args opt_typmods
-%type <strlist> column_list opt_insert_cols opt_col_list func_name
-%type <str> ColId col_name_keyword def_name opt_as_alias opt_index_name
+%type <strlist> column_list opt_insert_cols opt_col_list func_name qual_ColId
+%type <str> ColId col_name_keyword def_name opt_as_alias opt_index_name qual_Op operator_name
 %type <str> opt_constraint_name var_name iso_level
 %type <ival> opt_distinct opt_all opt_if_exists opt_if_not_exists
 %type <ival> opt_unique opt_temp join_type opt_asc_desc
@@ -1107,7 +1109,7 @@ a_expr:
 				{ $$ = sp_a_expr(CTX, SP_AEXPR_ILIKE, NULL, $1, $3); }
 		|	a_expr NOT ILIKE a_expr
 				{ $$ = sp_a_expr(CTX, SP_AEXPR_NOT_ILIKE, NULL, $1, $4); }
-		|	a_expr Op a_expr
+		|	a_expr qual_Op a_expr %prec Op
 				{ $$ = OPEXPR($2, $1, $3); }
 		|	a_expr '+' a_expr		{ $$ = OPEXPR("+", $1, $3); }
 		|	a_expr '-' a_expr		{ $$ = OPEXPR("-", $1, $3); }
@@ -1123,6 +1125,19 @@ a_expr:
 		|	'+' a_expr %prec UMINUS	{ $$ = $2; }
 		|	a_expr TYPECAST typename
 				{ $$ = sp_type_cast(CTX, $1, $3); }
+		|	a_expr COLLATE qual_ColId
+				{ $$ = sp_collate_clause(CTX, $1, $3); }
+		;
+
+/* qual_ColId: possibly schema-qualified collation name, as psql's
+ * catalog queries write it (COLLATE pg_catalog.default). DEFAULT is
+ * not a ColId in this reduced grammar, so it is admitted explicitly
+ * here (in PostgreSQL "default" is an unreserved keyword). */
+qual_ColId:
+			ColId				{ $$ = S1($1); }
+		|	ColId '.' ColId		{ $$ = S2($1, $3); }
+		|	DEFAULT				{ $$ = S1("default"); }
+		|	ColId '.' DEFAULT	{ $$ = S2($1, "default"); }
 		;
 
 /* b_expr: like a_expr but no top-level AND/OR/NOT/IS (for DEFAULT). */
@@ -1134,7 +1149,7 @@ b_expr:
 		|	b_expr '>' b_expr		{ $$ = OPEXPR(">", $1, $3); }
 		|	b_expr LESS_EQUALS b_expr	{ $$ = OPEXPR("<=", $1, $3); }
 		|	b_expr GREATER_EQUALS b_expr	{ $$ = OPEXPR(">=", $1, $3); }
-		|	b_expr Op b_expr		{ $$ = OPEXPR($2, $1, $3); }
+		|	b_expr qual_Op b_expr %prec Op	{ $$ = OPEXPR($2, $1, $3); }
 		|	b_expr '+' b_expr		{ $$ = OPEXPR("+", $1, $3); }
 		|	b_expr '-' b_expr		{ $$ = OPEXPR("-", $1, $3); }
 		|	b_expr '*' b_expr		{ $$ = OPEXPR("*", $1, $3); }
@@ -1145,6 +1160,36 @@ b_expr:
 		|	'+' b_expr %prec UMINUS	{ $$ = $2; }
 		|	b_expr TYPECAST typename
 				{ $$ = sp_type_cast(CTX, $1, $3); }
+		|	b_expr COLLATE qual_ColId
+				{ $$ = sp_collate_clause(CTX, $1, $3); }
+		;
+
+/* qual_Op: bare operator or OPERATOR(schema.op) / OPERATOR(op), as
+ * psql's catalog queries write them (OPERATOR(pg_catalog.~),
+ * OPERATOR(pg_catalog.=)). The schema qualifier is accepted and
+ * dropped: v1 resolves operators from the compiled-in pg_catalog set
+ * only, so a non-pg_catalog qualifier resolves identically (documented
+ * simplification). */
+qual_Op:
+			Op					{ $$ = $1; }
+		|	OPERATOR '(' operator_name ')'	{ $$ = $3; }
+		|	OPERATOR '(' ColId '.' operator_name ')' { $$ = $5; }
+		;
+
+operator_name:
+			Op					{ $$ = $1; }
+		|	'='					{ $$ = "="; }
+		|	'<'					{ $$ = "<"; }
+		|	'>'					{ $$ = ">"; }
+		|	LESS_EQUALS			{ $$ = "<="; }
+		|	GREATER_EQUALS			{ $$ = ">="; }
+		|	NOT_EQUALS			{ $$ = "<>"; }
+		|	'+'					{ $$ = "+"; }
+		|	'-'					{ $$ = "-"; }
+		|	'*'					{ $$ = "*"; }
+		|	'/'					{ $$ = "/"; }
+		|	'%'					{ $$ = "%"; }
+		|	'^'					{ $$ = "^"; }
 		;
 
 primary_expr:
@@ -1434,6 +1479,7 @@ col_name_keyword:
 		|	OFF { $$ = "off"; }
 		|	ONLY { $$ = "only"; }
 		|	COLUMN { $$ = "column"; }
+		|	COLLATE { $$ = "collate"; }
 		|	FILLFACTOR { $$ = "fillfactor"; }
 		|	BINARY { $$ = "binary"; }
 		|	FORCE { $$ = "force"; }

@@ -538,7 +538,12 @@ const ExecCtx = struct {
     pctx: *PlanCtx,
     /// Shape of the enclosing query level (correlated Vars).
     outer_shape: ?Shape = null,
+    /// Shape of the enclosing query level for correlated Vars
+    /// (varlevelsup > 0); distinct from outer_shape, which join
+    /// conversion temporarily repurposes for parameterized scans.
+    corr_shape: ?Shape = null,
     db_user_name: []const u8 = "postgres",
+    db_name: []const u8 = "postgres",
 
     fn mk(self: *ExecCtx, e: executor.Expr) anyerror!*executor.Expr {
         const p = self.arena.create(executor.Expr) catch return error.OutOfMemory;
@@ -561,11 +566,11 @@ const ExecCtx = struct {
     fn varExpr(self: *ExecCtx, v: *const prim.Var, mode: VarMode) anyerror!*executor.Expr {
         if (v.varlevelsup > 0) {
             if (v.varlevelsup != 1) return unsupported("correlated subqueries nested more than one level are not supported", .{});
-            const shape = self.outer_shape orelse
+            const shape = self.corr_shape orelse self.outer_shape orelse
                 return raise(.internal_error, "outer reference without outer shape", .{});
             const pos = shapePos(shape, v.varno, v.varattno) orelse
                 return unsupported("correlated reference to column not in outer row", .{});
-            return self.mk(.{ .result_type = v.vartype, .typmod = v.vartypmod, .node = .{ .var_ = .{ .scope = .outer, .attno = pos } } });
+            return self.mk(.{ .result_type = v.vartype, .typmod = v.vartypmod, .node = .{ .var_ = .{ .scope = .corr, .attno = pos } } });
         }
         switch (mode) {
             .scan => |shape| {
@@ -631,6 +636,10 @@ const ExecCtx = struct {
                     .not_like => .not_like,
                     .ilike => .ilike,
                     .not_ilike => .not_ilike,
+                    .regex_match => .regex_match,
+                    .regex_not_match => .regex_not_match,
+                    .regex_imatch => .regex_imatch,
+                    .regex_not_imatch => .regex_not_imatch,
                     .unary_minus => .neg,
                     .unary_plus => return self.expr(o.args[0], mode),
                 },
@@ -654,6 +663,12 @@ const ExecCtx = struct {
                 // Cast functions are named by the target type's
                 // internal name (analyzer castFunc); version() and
                 // friends are handled as special forms.
+                if (std.mem.eql(u8, f.funcname, "current_database"))
+                    return self.mk(.{ .result_type = rt, .typmod = tm, .node = .{ .const_ = Datum.fromBytes(self.db_name) } });
+                if (std.mem.eql(u8, f.funcname, "current_schema"))
+                    return self.mk(.{ .result_type = rt, .typmod = tm, .node = .{ .const_ = Datum.fromBytes("public") } });
+                if (std.mem.eql(u8, f.funcname, "pg_backend_pid"))
+                    return self.mk(.{ .result_type = rt, .typmod = tm, .node = .{ .const_ = Datum.fromInt(std.os.linux.getpid()) } });
                 if (std.mem.eql(u8, f.funcname, "version"))
                     return self.mk(.{ .result_type = rt, .typmod = tm, .node = .{ .const_ = Datum.fromBytes("PostgreSQL 19.0 on x86_64-pc-linux-gnu (simplepg, Zig port)") } });
                 if (f.args.len == 1 and isTypeName(f.funcname)) {
@@ -711,6 +726,7 @@ const ExecCtx = struct {
                 };
                 var sub_ctx = self.*;
                 sub_ctx.outer_shape = cur_shape;
+                sub_ctx.corr_shape = cur_shape;
                 const sub = try sub_ctx.convertQuery(s.subselect);
                 const op: executor.Op = if (s.testexpr) |t| blk: {
                     _ = t;
@@ -784,6 +800,15 @@ const ExecCtx = struct {
     /// projecting the visible target list (or RETURNING for DML).
     fn convertQuery(self: *ExecCtx, q: *const prim.Query) anyerror!Converted {
         if (q.set_op != .none) return self.convertSetOp(q);
+        // The planner has no outer-join concept (flat qual list), so
+        // SELECTs whose jointree contains LEFT/RIGHT/FULL JOIN take a
+        // direct executor-plan path: seq scans + nestloop joins in
+        // jointree order. This is the psql catalog-query shape
+        // (\dt, \d); aggregates/groups still go through the planner
+        // and therefore reject outer joins for now.
+        if (q.command_type == .select and !q.has_aggs and q.group_clause.len == 0 and
+            q.having_quals == null and hasOuterJoin(q.jointree))
+            return self.convertDirectSelect(q);
         if (q.command_type == .insert and q.select_query != null)
             return self.convertInsertSelect(q);
         const pq = try self.pctx.plannerQuery(q);
@@ -823,6 +848,107 @@ const ExecCtx = struct {
             }
         }
         return conv;
+    }
+
+    fn hasOuterJoin(jt: ?*prim.JoinTree) bool {
+        const tree = jt orelse return false;
+        return switch (tree.*) {
+            .range_tbl_ref => false,
+            .from_expr => |f| blk: {
+                for (f.fromlist) |item| if (hasOuterJoin(item)) break :blk true;
+                break :blk false;
+            },
+            .join_expr => |j| j.jointype == .left or j.jointype == .right or j.jointype == .full or
+                hasOuterJoin(j.larg) or hasOuterJoin(j.rarg),
+        };
+    }
+
+    /// Build an executor plan directly from the jointree (nestloop
+    /// joins, seq scans), then sort/project/distinct. WHERE quals from
+    /// FromExpr apply at the node that completes their scope: the
+    /// topmost from_expr qual is applied over the whole join shape.
+    fn convertDirectSelect(self: *ExecCtx, q: *const prim.Query) anyerror!Converted {
+        var conv = try self.directJointree(q, q.jointree.?);
+        if (q.sort_clause.len > 0) {
+            const keys = self.arena.alloc(executor.SortKey, q.sort_clause.len) catch return error.OutOfMemory;
+            for (q.sort_clause, keys) |sc, *o| {
+                const te = targetByResno(q, sc.resno) orelse
+                    return unsupported("sort key without target entry", .{});
+                o.* = .{
+                    .expr = try self.expr(te.expr, .{ .scan = conv.shape }),
+                    .desc = sc.reverse,
+                    .nulls_first = sc.nulls_first,
+                };
+            }
+            const p = try self.mkPlan(.{ .sort = .{ .child = conv.plan, .keys = keys } });
+            conv.plan = p;
+        }
+        const proj = try self.mkPlan(.{ .result = .{ .child = conv.plan } });
+        proj.targetlist = try self.visibleTargetList(q, .{ .scan = conv.shape });
+        var plan = proj;
+        if (q.distinct) {
+            const keys = self.arena.alloc(*const executor.Expr, proj.targetlist.len) catch return error.OutOfMemory;
+            for (proj.targetlist, keys, 0..) |te, *o, i| {
+                o.* = try self.mk(.{ .result_type = te.expr.result_type, .node = .{ .var_ = .{ .scope = .scan, .attno = @intCast(i + 1) } } });
+            }
+            plan = try self.mkPlan(.{ .unique = .{ .child = proj, .key_exprs = keys } });
+        }
+        return .{ .plan = plan, .shape = &.{}, .output = .visible };
+    }
+
+    fn directJointree(self: *ExecCtx, q: *const prim.Query, jt: *prim.JoinTree) anyerror!Converted {
+        switch (jt.*) {
+            .range_tbl_ref => |varno| {
+                const rte = q.rtable[varno - 1];
+                if (rte.kind != .relation)
+                    return unsupported("outer join over subquery/values is not supported yet", .{});
+                const rel = (try self.db.relationByOid(rte.relid)) orelse
+                    return raise(.undefined_table, "relation with OID {d} does not exist", .{rte.relid});
+                const p = try self.mkPlan(.{ .seq_scan = .{ .rel = try relHandle(self.db, self.arena, rel) } });
+                return .{ .plan = p, .shape = try self.rteShape(q, varno) };
+            },
+            .from_expr => |f| {
+                if (f.fromlist.len == 0) {
+                    const p = try self.mkPlan(.{ .result = .{ .child = null } });
+                    if (f.quals) |quals| p.qual = try self.expr(quals, .{ .scan = &.{} });
+                    return .{ .plan = p, .shape = &.{} };
+                }
+                var conv = try self.directJointree(q, f.fromlist[0]);
+                for (f.fromlist[1..]) |item| {
+                    const right = try self.directJointree(q, item);
+                    const shape = try self.concatShape(conv.shape, right.shape);
+                    const p = try self.mkPlan(.{ .nest_loop = .{ .left = conv.plan, .right = right.plan, .join_type = .inner } });
+                    conv = .{ .plan = p, .shape = shape };
+                }
+                if (f.quals) |quals| {
+                    // WHERE over the concatenated shape: wrap in Result
+                    // so the qual sees scan-scope Vars in shape order.
+                    const p = try self.mkPlan(.{ .result = .{ .child = conv.plan } });
+                    p.qual = try self.expr(quals, .{ .scan = conv.shape });
+                    conv.plan = p;
+                }
+                return conv;
+            },
+            .join_expr => |j| {
+                const left = try self.directJointree(q, j.larg);
+                const right = try self.directJointree(q, j.rarg);
+                const jt_exec: executor.JoinType = switch (j.jointype) {
+                    .inner, .cross => .inner,
+                    .left => .left,
+                    .right => .right,
+                    .full => .full,
+                };
+                // Executor nestloop implements left (and inner/semi/
+                // anti); right/full need side swapping with shape
+                // reordering, not done in v1.
+                if (jt_exec == .right or jt_exec == .full)
+                    return unsupported("RIGHT/FULL JOIN is not supported yet", .{});
+                const p = try self.mkPlan(.{ .nest_loop = .{ .left = left.plan, .right = right.plan, .join_type = jt_exec } });
+                if (j.quals) |quals|
+                    p.qual = try self.expr(quals, .{ .join = .{ .left = left.shape, .right = right.shape } });
+                return .{ .plan = p, .shape = try self.concatShape(left.shape, right.shape) };
+            },
+        }
     }
 
     fn convertSetOp(_: *ExecCtx, q: *const prim.Query) anyerror!Converted {
@@ -1429,6 +1555,29 @@ fn funcKind(name: []const u8) ?executor.Func {
         .{ "now", executor.Func.now },
         .{ "clock_timestamp", executor.Func.clock_timestamp },
         .{ "pg_typeof", executor.Func.pg_typeof },
+        .{ "chr", executor.Func.chr },
+        .{ "ascii", executor.Func.ascii },
+        .{ "repeat", executor.Func.repeat },
+        .{ "format_type", executor.Func.format_type },
+        .{ "pg_get_userbyid", executor.Func.pg_get_userbyid },
+        .{ "obj_description", executor.Func.obj_description },
+        .{ "col_description", executor.Func.col_description },
+        .{ "pg_table_is_visible", executor.Func.pg_table_is_visible },
+        .{ "pg_is_other_temp_schema", executor.Func.pg_is_other_temp_schema },
+        .{ "pg_my_temp_schema", executor.Func.pg_my_temp_schema },
+        .{ "has_table_privilege", executor.Func.has_privilege },
+        .{ "has_any_column_privilege", executor.Func.has_privilege },
+        .{ "has_column_privilege", executor.Func.has_privilege },
+        .{ "has_schema_privilege", executor.Func.has_privilege },
+        .{ "has_database_privilege", executor.Func.has_privilege },
+        .{ "pg_get_expr", executor.Func.pg_get_expr },
+        .{ "pg_get_indexdef", executor.Func.pg_get_indexdef },
+        .{ "pg_get_constraintdef", executor.Func.pg_get_constraintdef },
+        .{ "pg_encoding_to_char", executor.Func.pg_encoding_to_char },
+        .{ "set_config", executor.Func.set_config },
+        .{ "current_setting", executor.Func.current_setting },
+        .{ "array_to_string", executor.Func.array_to_string },
+        .{ "pg_is_in_recovery", executor.Func.pg_is_in_recovery },
     };
     inline for (map) |entry| {
         if (std.mem.eql(u8, name, entry[0])) return entry[1];
@@ -1451,6 +1600,7 @@ fn isTypeName(name: []const u8) bool {
     const names = [_][]const u8{
         "bool", "char", "name", "int8", "int2", "int4", "text", "oid",
         "float4", "float8", "bpchar", "varchar", "timestamp", "timestamptz",
+        "regclass", "regproc", "regtype",
     };
     for (names) |n| if (std.mem.eql(u8, name, n)) return true;
     return false;
@@ -1754,6 +1904,16 @@ pub const Session = struct {
             .params = params,
             .lock_wait = .{ .ctx = self, .wait_fn = waitXid },
             .xact_timestamp = xact.nowTimestampTz(),
+            .user_name = self.user_name,
+            .db_name = self.db.db_name,
+            .backend_pid = std.os.linux.getpid(),
+            .reg_resolver = .{
+                .ctx = self.db,
+                .resolve_fn = regResolve,
+                .name_fn = regName,
+                .indexdef_fn = indexDef,
+                .constraintdef_fn = constraintDef,
+            },
         };
     }
 
@@ -1817,13 +1977,14 @@ pub const Session = struct {
     ) anyerror!RunResult {
         if (q.command_type != .select) try self.ensureWriteXid();
         var pctx = PlanCtx.init(arena, self.db);
-        var ectx = ExecCtx{ .arena = arena, .db = self.db, .pctx = &pctx, .db_user_name = self.user_name };
+        var ectx = ExecCtx{ .arena = arena, .db = self.db, .pctx = &pctx, .db_user_name = self.user_name, .db_name = self.db.db_name };
         const conv = try ectx.convertQuery(q);
         var env = try self.makeEnv(arena, params);
         const fields = try self.fieldsFor(arena, .{ .query = @constCast(q) });
         var rows = std.ArrayList([]const ?[]const u8).empty;
         const Receiver = struct {
             arena: Allocator,
+            db: *ca.Database,
             fields: []const Field,
             formats: []const i16,
             rows: *std.ArrayList([]const ?[]const u8),
@@ -1832,12 +1993,12 @@ pub const Session = struct {
                 const rendered = r.arena.alloc(?[]const u8, r.fields.len) catch return error.OutOfMemory;
                 for (r.fields, rendered, 0..) |f, *o, i| {
                     const v = if (i < slot.values.len) slot.values[i] else Datum.null_datum;
-                    o.* = renderValue(r.arena, v, f.type_oid, formatFor(r.formats, i)) catch |err| return mapAny(err);
+                    o.* = renderValue(r.db, r.arena, v, f.type_oid, formatFor(r.formats, i)) catch |err| return mapAny(err);
                 }
                 r.rows.append(r.arena, rendered) catch return error.OutOfMemory;
             }
         };
-        var receiver = Receiver{ .arena = arena, .fields = fields, .formats = result_formats, .rows = &rows };
+        var receiver = Receiver{ .arena = arena, .db = self.db, .fields = fields, .formats = result_formats, .rows = &rows };
         const sent = try executor.execute(&env, conv.plan, .{ .ctx = &receiver, .receive_fn = Receiver.receive });
         const tag = switch (q.command_type) {
             .select => try std.fmt.allocPrint(arena, "SELECT {d}", .{sent}),
@@ -2379,7 +2540,7 @@ pub const Session = struct {
         for (msg.params, params, 0..) |raw, *o, i| {
             const oid: Oid = if (i < prepared.param_types.len) prepared.param_types[i] else types.TEXTOID;
             const format: i16 = if (msg.param_formats.len == 1) msg.param_formats[0] else if (i < msg.param_formats.len) msg.param_formats[i] else 0;
-            o.* = decodeParam(arena, raw, oid, format) catch |err| return mapAny(err);
+            o.* = decodeParam(self.db, arena, raw, oid, format) catch |err| return mapAny(err);
         }
         const portal = self.alloc.create(Portal) catch return error.OutOfMemory;
         portal.* = .{
@@ -2499,6 +2660,108 @@ pub const Session = struct {
 // Wire value rendering / parameter decoding
 // ---------------------------------------------------------------------------
 
+/// regclassin/regtypein/regprocin against the real catalogs, shared by
+/// parameter decoding and executor casts. Null = does not exist.
+fn regResolve(ctx: *anyopaque, target: Oid, input: []const u8) ?Oid {
+    const db: *ca.Database = @ptrCast(@alignCast(ctx));
+    if (types.regOidLiteral(input)) |oid| return oid;
+    var buf: [512]u8 = undefined;
+    const qn = types.parseQualifiedName(&buf, input) catch return null;
+    return switch (target) {
+        types.REGCLASSOID => blk: {
+            const rel = (db.relationByName(qn.schema, qn.name) catch return null) orelse return null;
+            break :blk rel.rd_id;
+        },
+        types.REGTYPEOID => blk: {
+            const row = (db.typeByName(qn.name) catch return null) orelse return null;
+            break :blk row.oid;
+        },
+        types.REGPROCOID => blk: {
+            const row = (db.functionByName(qn.name, &.{}) catch return null) orelse return null;
+            break :blk row.oid;
+        },
+        else => null,
+    };
+}
+
+/// regclassout: relation name (schema-qualified only when outside the
+/// v1 search path of public + pg_catalog, mirroring PostgreSQL).
+fn regName(ctx: *anyopaque, alloc: Allocator, oid: Oid) ?[]const u8 {
+    const db: *ca.Database = @ptrCast(@alignCast(ctx));
+    const rel = (db.relationByOid(oid) catch return null) orelse return null;
+    const nsp = rel.rd_rel.relnamespace;
+    if (nsp == catalog.PG_PUBLIC_NAMESPACE or nsp == catalog.PG_CATALOG_NAMESPACE)
+        return alloc.dupe(u8, rel.rd_rel.relname) catch null;
+    const nsp_name = db.namespaceName(nsp) catch return null;
+    if (nsp_name) |n| return std.fmt.allocPrint(alloc, "{s}.{s}", .{ n, rel.rd_rel.relname }) catch null;
+    return alloc.dupe(u8, rel.rd_rel.relname) catch null;
+}
+
+/// pg_get_indexdef: CREATE [UNIQUE] INDEX name ON schema.table USING
+/// btree (cols). Column list from pg_index.indkey; expression keys are
+/// rendered as their attno placeholder (v1 indexes are plain columns).
+fn indexDef(ctx: *anyopaque, alloc: Allocator, index_oid: Oid) ?[]const u8 {
+    const db: *ca.Database = @ptrCast(@alignCast(ctx));
+    const idx_rel = (db.relationByOid(index_oid) catch return null) orelse return null;
+    const rows = db.catalogCollect(2610, "indexrelid", index_oid) catch return null;
+    if (rows.len == 0) return null;
+    const def = catalog.lookupCatalog(2610).?;
+    const vals = rows[0].values;
+    const indrelid: Oid = @intCast(vals[def.columnIndex("indrelid").?].asInt());
+    const unique = vals[def.columnIndex("indisunique").?].asBool();
+    const table = (db.relationByOid(indrelid) catch return null) orelse return null;
+    const key_atts = indexKeyAtts(db, alloc, index_oid) catch return null;
+    var cols = std.ArrayList(u8).empty;
+    for (key_atts, 0..) |attno, i| {
+        if (i > 0) cols.appendSlice(alloc, ", ") catch return null;
+        var name: []const u8 = "?";
+        for (table.rd_att.attrs) |attr| {
+            if (attr.attnum == attno) name = attr.attname;
+        }
+        cols.appendSlice(alloc, name) catch return null;
+    }
+    const schema = (db.namespaceName(table.rd_rel.relnamespace) catch null) orelse "public";
+    return std.fmt.allocPrint(alloc, "CREATE {s}INDEX {s} ON {s}.{s} USING btree ({s})", .{
+        if (unique) "UNIQUE " else "",
+        idx_rel.rd_rel.relname,
+        schema,
+        table.rd_rel.relname,
+        cols.items,
+    }) catch null;
+}
+
+/// pg_get_constraintdef for p/u constraints via the backing index key
+/// columns; other constraint types render NULL in v1 (CHECK bodies are
+/// not stored deparsed).
+fn constraintDef(ctx: *anyopaque, alloc: Allocator, con_oid: Oid) ?[]const u8 {
+    const db: *ca.Database = @ptrCast(@alignCast(ctx));
+    const rows = db.catalogCollect(2606, "oid", con_oid) catch return null;
+    if (rows.len == 0) return null;
+    const def = catalog.lookupCatalog(2606).?;
+    const vals = rows[0].values;
+    const contype = vals[def.columnIndex("contype").?].asBytes();
+    const conindid: Oid = @intCast(vals[def.columnIndex("conindid").?].asInt());
+    const conrelid: Oid = @intCast(vals[def.columnIndex("conrelid").?].asInt());
+    if (conindid == 0 or contype.len == 0) return null;
+    const table = (db.relationByOid(conrelid) catch return null) orelse return null;
+    const key_atts = indexKeyAtts(db, alloc, conindid) catch return null;
+    var cols = std.ArrayList(u8).empty;
+    for (key_atts, 0..) |attno, i| {
+        if (i > 0) cols.appendSlice(alloc, ", ") catch return null;
+        var name: []const u8 = "?";
+        for (table.rd_att.attrs) |attr| {
+            if (attr.attnum == attno) name = attr.attname;
+        }
+        cols.appendSlice(alloc, name) catch return null;
+    }
+    const kind: []const u8 = switch (contype[0]) {
+        'p' => "PRIMARY KEY",
+        'u' => "UNIQUE",
+        else => return null,
+    };
+    return std.fmt.allocPrint(alloc, "{s} ({s})", .{ kind, cols.items }) catch null;
+}
+
 fn formatFor(formats: []const i16, i: usize) i16 {
     if (formats.len == 0) return 0;
     if (formats.len == 1) return formats[0];
@@ -2521,9 +2784,16 @@ fn writeRowDescription(arena: Allocator, out: *protocol.Buffer, fields: []const 
     try protocol.rowDescription(out, descs);
 }
 
-fn renderValue(arena: Allocator, v: Datum, type_oid: Oid, format: i16) anyerror!?[]const u8 {
+fn renderValue(db: *ca.Database, arena: Allocator, v: Datum, type_oid: Oid, format: i16) anyerror!?[]const u8 {
     if (v.isNull()) return null;
     if (format == 1) return try encodeBinary(arena, v, type_oid);
+    if (type_oid == types.REGCLASSOID) {
+        if (regName(db, arena, @intCast(v.asInt()))) |name| return name;
+    }
+    if (type_oid == types.REGTYPEOID) {
+        const buf = arena.alloc(u8, 128) catch return error.OutOfMemory;
+        if (types.formatTypeName(buf, @intCast(v.asInt()), -1)) |name| return name;
+    }
     const payload_len: usize = switch (v) { .bytes => |b| b.len, else => 0 };
     const buf = arena.alloc(u8, @max(payload_len, 128) + 64) catch return error.OutOfMemory;
     const text = types.output(type_oid, v, buf) catch
@@ -2543,7 +2813,7 @@ fn encodeBinary(arena: Allocator, v: Datum, type_oid: Oid) anyerror![]const u8 {
             std.mem.writeInt(i16, b[0..2], @intCast(v.asInt()), .big);
             return b;
         },
-        types.INT4OID, types.OIDOID => {
+        types.INT4OID, types.OIDOID, types.REGCLASSOID, types.REGPROCOID, types.REGTYPEOID => {
             const b = arena.alloc(u8, 4) catch return error.OutOfMemory;
             std.mem.writeInt(i32, b[0..4], @intCast(v.asInt()), .big);
             return b;
@@ -2567,7 +2837,7 @@ fn encodeBinary(arena: Allocator, v: Datum, type_oid: Oid) anyerror![]const u8 {
     }
 }
 
-fn decodeParam(arena: Allocator, raw: ?[]const u8, oid: Oid, format: i16) anyerror!Datum {
+fn decodeParam(db: *ca.Database, arena: Allocator, raw: ?[]const u8, oid: Oid, format: i16) anyerror!Datum {
     const bytes = raw orelse return Datum.null_datum;
     const effective: Oid = if (oid == 0 or oid == prim.UNKNOWNOID) types.TEXTOID else oid;
     if (format == 1) {
@@ -2575,12 +2845,22 @@ fn decodeParam(arena: Allocator, raw: ?[]const u8, oid: Oid, format: i16) anyerr
             types.BOOLOID => Datum.fromBool(bytes.len > 0 and bytes[0] != 0),
             types.INT2OID => Datum.fromInt(if (bytes.len == 2) std.mem.readInt(i16, bytes[0..2], .big) else 0),
             types.INT4OID => Datum.fromInt(if (bytes.len == 4) std.mem.readInt(i32, bytes[0..4], .big) else 0),
-            types.OIDOID => Datum.fromInt(if (bytes.len == 4) std.mem.readInt(u32, bytes[0..4], .big) else 0),
+            types.OIDOID, types.REGCLASSOID, types.REGPROCOID, types.REGTYPEOID => Datum.fromInt(if (bytes.len == 4) std.mem.readInt(u32, bytes[0..4], .big) else 0),
             types.INT8OID => Datum.fromInt(if (bytes.len == 8) std.mem.readInt(i64, bytes[0..8], .big) else 0),
             types.TIMESTAMPOID, types.TIMESTAMPTZOID => Datum.fromTimestamp(if (bytes.len == 8) std.mem.readInt(i64, bytes[0..8], .big) else 0),
             types.FLOAT4OID => Datum.fromFloat(if (bytes.len == 4) @as(f32, @bitCast(std.mem.readInt(u32, bytes[0..4], .big))) else 0),
             types.FLOAT8OID => Datum.fromFloat(if (bytes.len == 8) @as(f64, @bitCast(std.mem.readInt(u64, bytes[0..8], .big))) else 0),
             else => Datum.fromBytes(arena.dupe(u8, bytes) catch return error.OutOfMemory),
+        };
+    }
+    if (types.isRegOidType(effective)) {
+        // regclassin & friends: name resolution against the catalogs
+        // (this is the pgbench -i relkind probe path).
+        if (regResolve(db, effective, bytes)) |resolved| return Datum.fromInt(resolved);
+        return switch (effective) {
+            types.REGCLASSOID => raise(.undefined_table, "relation \"{s}\" does not exist", .{bytes}),
+            types.REGTYPEOID => raise(elog.makeSqlstate("42704"), "type \"{s}\" does not exist", .{bytes}),
+            else => raise(.undefined_function, "function \"{s}\" does not exist", .{bytes}),
         };
     }
     const buf = arena.alloc(u8, bytes.len + 64) catch return error.OutOfMemory;

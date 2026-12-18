@@ -694,6 +694,18 @@ fn walInsert(env: Env, builder: *xlog.RecordBuilder) Error!u64 {
     return wal.insert(builder) catch return error.IoError;
 }
 
+/// Append an index tuple to a WAL block-data payload in restore
+/// format: tuples are MAXALIGN-padded (nbtxlog.c logs
+/// MAXALIGN(IndexTupleSize) bytes; _bt_restore_page and the split
+/// redo walk the payload by aligned sizes). Unpadded concatenation
+/// corrupts replay for any tuple whose size is not already aligned
+/// (e.g. text keys).
+fn appendPaddedTuple(alloc: std.mem.Allocator, list: *std.ArrayList(u8), tuple: []const u8) Error!void {
+    try list.appendSlice(alloc, tuple);
+    const pad = maxAlign(tuple.len) - tuple.len;
+    if (pad > 0) try list.appendNTimes(alloc, 0, pad);
+}
+
 fn setPageLsn(page: []u8, lsn: u64) void {
     if (lsn != 0) bufpage.header(page).pd_lsn = lsn;
 }
@@ -732,6 +744,14 @@ fn writeMetaPage(page: []u8, desc: IndexDesc, root: BlockNumber, level: u32) voi
         .btm_last_cleanup_num_heap_tuples = 0,
         .btm_allequalimage = allequalImage(desc),
     };
+    // pd_lower must cover the metadata struct (_bt_metapinit sets
+    // pd_lower = SizeOfPageHeaderData + sizeof(BTMetaPageData)).
+    // Otherwise the struct lies in the page hole (pd_lower..pd_upper)
+    // and a full-page WAL image restores it as zeros: after recovery
+    // the metapage magic is 0 and every index access fails with
+    // CorruptIndex.
+    bufpage.header(page).pd_lower =
+        @intCast(bufpage.SizeOfPageHeaderData + @sizeOf(BTMetaPageData));
 }
 
 /// Read and validate the metapage. Caller does not hold locks.
@@ -1050,14 +1070,14 @@ fn splitPage(
         // Blk 0: left page; data = [new item if L] + left high key.
         var left_data: std.ArrayList(u8) = .empty;
         defer left_data.deinit(env.alloc);
-        if (new_on_left) try left_data.appendSlice(env.alloc, data_items[new_item_index]);
-        try left_data.appendSlice(env.alloc, separator);
+        if (new_on_left) try appendPaddedTuple(env.alloc, &left_data, data_items[new_item_index]);
+        try appendPaddedTuple(env.alloc, &left_data, separator);
         try builder.registerBuffer(blockRef(env, desc, 0, block, page, left_data.items, .{}));
 
         // Blk 1: right page; data = all right tuples (restore format).
         var right_data: std.ArrayList(u8) = .empty;
         defer right_data.deinit(env.alloc);
-        for (right_disk_items.items) |item| try right_data.appendSlice(env.alloc, item);
+        for (right_disk_items.items) |item| try appendPaddedTuple(env.alloc, &right_data, item);
         try builder.registerBuffer(blockRef(env, desc, 1, right_block, right_page, right_data.items, .{ .will_init = true }));
 
         // Blk 2: next block, if any. Blk 3: child's left sibling.
@@ -1148,7 +1168,7 @@ fn newRoot(env: Env, desc: IndexDesc, split: SplitResult) Error!void {
         try builder.registerData(&main_data);
         var root_data: std.ArrayList(u8) = .empty;
         defer root_data.deinit(env.alloc);
-        for (items) |item| try root_data.appendSlice(env.alloc, item);
+        for (items) |item| try appendPaddedTuple(env.alloc, &root_data, item);
         try builder.registerBuffer(blockRef(env, desc, 0, root_block, root_page, root_data.items, .{ .will_init = true }));
         try builder.registerBuffer(blockRef(env, desc, 1, split.left_block, env.pool.page(left_buf), &.{}, .{}));
         try builder.registerBuffer(blockRef(env, desc, 2, BTREE_METAPAGE, meta_page, &.{}, .{}));
@@ -1751,6 +1771,15 @@ fn linkBuiltPages(env: Env, desc: IndexDesc, pages: []const BuildPage) Error!voi
         op.btpo_prev = if (i == 0) P_NONE else pages[i - 1].block;
         op.btpo_next = if (i + 1 == pages.len) P_NONE else pages[i + 1].block;
         if (i + 1 == pages.len) op.btpo_flags |= BTP_SPLIT_END;
+        // The link fixups must be WAL-logged (full-page image, like
+        // the page writes themselves): without this, crash recovery
+        // restores the pre-link images with btpo_next/btpo_prev =
+        // P_NONE and scans cannot move right across built pages.
+        var builder = xlog.RecordBuilder.init(env.alloc, .xlog, XLOG_FPI);
+        defer builder.deinit();
+        try builder.registerBuffer(blockRef(env, desc, 0, p.block, env.pool.page(buf), &.{}, .{ .force_image = true, .will_init = true }));
+        const lsn = try walInsert(env, &builder);
+        setPageLsn(env.pool.page(buf), lsn);
         env.pool.markBufferDirty(buf);
         env.pool.unlockBuffer(buf, .exclusive);
         env.pool.unpinBuffer(buf);
@@ -1915,6 +1944,11 @@ pub fn btbuild(
         const buf = try env.pool.readBuffer(desc.loc, .main, root_block);
         env.pool.lockBuffer(buf, .exclusive);
         pageOpaque(env.pool.page(buf)).btpo_flags |= BTP_ROOT;
+        var builder = xlog.RecordBuilder.init(env.alloc, .xlog, XLOG_FPI);
+        defer builder.deinit();
+        try builder.registerBuffer(blockRef(env, desc, 0, root_block, env.pool.page(buf), &.{}, .{ .force_image = true, .will_init = true }));
+        const lsn = try walInsert(env, &builder);
+        setPageLsn(env.pool.page(buf), lsn);
         env.pool.markBufferDirty(buf);
         env.pool.unlockBuffer(buf, .exclusive);
         env.pool.unpinBuffer(buf);
@@ -2185,6 +2219,27 @@ fn scanAllInts(env: Env, desc: IndexDesc, dir: ScanDirection, alloc: std.mem.All
         try out.append(alloc, values[0].asInt());
     }
     return out.toOwnedSlice(alloc);
+}
+
+test "metapage pd_lower covers metadata (FPI hole must not swallow it)" {
+    const t = testing;
+    var page: [BLCKSZ]u8 align(8) = undefined;
+    const desc = IndexDesc{
+        .loc = .{ .spc_oid = 1663, .db_oid = 5, .rel_oid = 16386 },
+        .keys = &.{.{ .type_oid = types.INT4OID }},
+    };
+    writeMetaPage(&page, desc, 3, 1);
+    const hdr = bufpage.header(&page);
+    try t.expectEqual(
+        @as(u16, @intCast(bufpage.SizeOfPageHeaderData + @sizeOf(BTMetaPageData))),
+        hdr.pd_lower,
+    );
+    // Simulate full-page-image restore: hole pd_lower..pd_upper zeroed.
+    @memset(page[hdr.pd_lower..hdr.pd_upper], 0);
+    const meta = metaPtr(&page);
+    try t.expectEqual(BTREE_MAGIC, meta.btm_magic);
+    try t.expectEqual(@as(BlockNumber, 3), meta.btm_root);
+    try t.expectEqual(@as(u32, 1), meta.btm_level);
 }
 
 test "comparison semantics" {
