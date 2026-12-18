@@ -68,8 +68,10 @@ jobs:
           ./zig-out/bin/simplepg --initdb -D "$DATA_DIR"
 
           echo "== starting simplepg on port $SIMPLEPG_PORT =="
+          # shared_buffers sized so the whole pgbench -s 1 dataset
+          # (~31 MB including catalogs/indexes) fits in cache.
           ./zig-out/bin/simplepg -D "$DATA_DIR" -p "$SIMPLEPG_PORT" \
-            >"$SERVER_LOG" 2>&1 &
+            -c shared_buffers=256MB >"$SERVER_LOG" 2>&1 &
           SERVER_PID=$!
 
           cleanup() {
@@ -125,16 +127,19 @@ jobs:
           echo "== pgbench -i -s 1 (initialization) =="
           "${PGBENCH[@]}" -i -s 1 postgres
 
-          echo "== pgbench TPC-B, 4 clients, 10 s (simple protocol) =="
-          "${PGBENCH[@]}" -c 4 -j 2 -T 10 postgres | tee pgbench-simple.txt
+          # Each benchmark: one warmup run (discarded), then one
+          # measured run (reported in the step summary).
+          run_bench() {
+            label="$1"; shift
+            echo "== pgbench ${label}: warmup =="
+            "${PGBENCH[@]}" "$@" postgres
+            echo "== pgbench ${label}: measured =="
+            "${PGBENCH[@]}" "$@" postgres | tee "pgbench-${label}.txt"
+          }
 
-          echo "== pgbench TPC-B, 2 clients, 5 s (prepared protocol) =="
-          "${PGBENCH[@]}" -c 2 -j 2 -T 5 -M prepared postgres \
-            | tee pgbench-prepared.txt
-
-          echo "== pgbench select-only, 4 clients, 10 s =="
-          "${PGBENCH[@]}" -S -c 4 -j 2 -T 10 postgres \
-            | tee pgbench-select-only.txt
+          run_bench simple      -c 4 -j 2 -T 10
+          run_bench prepared    -c 2 -j 2 -T 5 -M prepared
+          run_bench select-only -S -c 4 -j 2 -T 10
 
           {
             echo
