@@ -182,8 +182,7 @@ jobs:
 
           echo "== starting PostgreSQL on port $POSTGRES_PORT =="
           "$PG_BIN/postgres" -D "$PG_DATA_DIR" -p "$POSTGRES_PORT" \
-            -c shared_buffers=256MB -c wal_buffers=8MB -c wal_level=minimal \
-            -c autovacuum_vacuum_cost_delay=0 -c listen_addresses=127.0.0.1 \
+            -c shared_buffers=256MB -c wal_buffers=8MB -c listen_addresses=127.0.0.1 \
             -k /tmp >"$PG_LOG" 2>&1 &
           PG_PID=$!
 
