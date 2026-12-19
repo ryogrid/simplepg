@@ -176,7 +176,7 @@ jobs:
 
           echo "== PostgreSQL initdb =="
           "$PG_BIN/initdb" -A trust -U postgres --locale=C \
-            --encoding=UTF8 -D "$PG_DATA_DIR"
+            --encoding=UTF8 --no-data-checksums -D "$PG_DATA_DIR"
 
           echo "== starting PostgreSQL on port $POSTGRES_PORT =="
           "$PG_BIN/postgres" -D "$PG_DATA_DIR" -p "$POSTGRES_PORT" \
