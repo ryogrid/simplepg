@@ -47,8 +47,10 @@ jobs:
           pgbench --version
           /usr/lib/postgresql/18/bin/postgres --version
 
-      - name: Build (release)
-        run: zig build -Doptimize=ReleaseFast
+      - name: Build (release, native CPU)
+        run: |
+          echo "runner arch: $(uname -m)"
+          zig build -Doptimize=ReleaseFast -Dcpu=native
 
       - name: Unit tests
         run: zig build test
